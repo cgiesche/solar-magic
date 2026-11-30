@@ -1766,10 +1766,12 @@ export class OverworldView {
       if (k === 'd') return this.sprites.duplicate();
     }
     // (Esc with any modifier: a stroke is never left running)
-    // Esc, in one order (#554): the drag running, the cell asked for, the sprite chosen in the picker, the selection,
+    // Esc, in one order (#554): the drag running, the cell asked for, the cell history's popup, the sprite chosen in the
+    // picker, the selection,
     // the edited event
     if (k === 'escape' && this.runningDrag()?.cancel()) return true;
     if (k === 'escape' && this.cancelRequest()) return true;
+    if (k === 'escape' && this.cellHistory.dismiss()) return true; // (the popup of a cell's history, #588)
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     if (k === 'escape' && this.mode === 'sprites' && this.sprites.unpick()) return true;
     if (k === 'escape' && this.mode === 'sprites' && this.sprites.deselect()) return true;
@@ -2570,6 +2572,13 @@ export class OverworldView {
     this.buildLeft();
     this.redrawMap();
     this.updateStatus();
+  }
+
+  // the overworld workspace left: what the view put outside itself goes with it (the cell history's popup lies on the
+  // page, not in the view: it stayed over the other workspaces, #588)
+  leave(): void {
+    this.cellHistory.cancelMove(); // (a change dragged from it would keep it)
+    this.cellHistory.close();
   }
 
   show(): void {

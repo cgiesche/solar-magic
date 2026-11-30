@@ -113,6 +113,12 @@ export class CellHistoryPopup {
     this.cancelMove();
     this.hide();
   }
+  // Esc: the popup shown is closed; whether there was one
+  dismiss(): boolean {
+    if (!this.el.isConnected) return false;
+    this.close();
+    return true;
+  }
   // the popup gone (one for the cell rested on next may still come)
   private hide(): void {
     clearTimeout(this.leave);
