@@ -1,6 +1,6 @@
 // The lines of the emulated frame (#570): the frame's row y is the console's scanline y + 1 (its scanline 0 is not
 // shown). There a BG shows its line y + 1 + VOFS and an OBJ at Y begins in row Y; HDMA's first entry is row 0's; what a
-// V-IRQ's handler of scanline V writes shows from row V on. Synthetic machines, no game.
+// V-IRQ's handler of scanline V writes shows from row V on. And the screen's brightness (#583). Synthetic machines, no game.
 // (SNESdev wiki "PPU registers", "Sprites", "Timing", "DMA registers"; bsnes sfc/ppu; Mesen2 SnesPpu.cpp: docs/credits.md)
 import { Snes } from '../src/core/snes.ts';
 import { PPU } from '../src/core/ppu.ts';
@@ -89,6 +89,22 @@ const range = (from: number, to: number) => Array.from({ length: to - from }, (_
   s.runFrame();
   const got = rowsOf(ppu, BACK, 200);
   check(same(got, range(0, V)), `a V-IRQ at ${V} whose handler blanks the screen at once: rows 0–${V - 1} are shown, the scanlines 1–${V} (${list(got)})`);
+}
+
+// 4. the screen's brightness (#583): a colour's channels by brightness / 15, rounded – 0 is black, 15 the colour
+// (bsnes sfc/ppu-fast/ppu.cpp's light table; Mesen2 SnesPpu.cpp ApplyBrightness, by 15 as well: docs/credits.md)
+{
+  const { s, ppu } = machine(LOOP);
+  const WHITE = 0x7fff, MIXED = 0x1e8b; // (channels 11, 20, 7)
+  const px = (c: number, bright: number, blank = 0) => { setColour(s, 0, c); s.ppuRegs[0x00] = blank | bright; s.runFrame(); return ppu.frame[100 * W + 200] & 0xffffff; };
+  const lit = (c: number, l: number) => { const k = (v: number) => { const d = Math.round((v * l) / 15); return (d << 3) | (d >> 2); }; return (k((c >> 10) & 31) << 16) | (k((c >> 5) & 31) << 8) | k(c & 31); };
+  check(px(WHITE, 0) === 0 && px(MIXED, 0) === 0, `brightness 0 with the display on is black (white: ${px(WHITE, 0).toString(16)})`);
+  check(px(WHITE, 15) === 0xffffff && px(MIXED, 15) === (rgba(MIXED) & 0xffffff), 'brightness 15 is the colour as it is');
+  const steps = range(0, 16).map((l) => px(WHITE, l) & 0xff);
+  check(same(steps, range(0, 16).map((l) => { const d = Math.round((31 * l) / 15); return (d << 3) | (d >> 2); })) && steps.every((v, i) => !i || v > steps[i - 1]) && steps[1] === 16 && steps[8] === 140,
+    `white over the 16 steps: ${steps.join(' ')}`);
+  check(range(0, 16).every((l) => px(MIXED, l) === lit(MIXED, l)), 'each channel of a mixed colour is scaled alone, rounded to the nearest of its 32 values');
+  check(px(WHITE, 15, 0x80) === 0 && px(WHITE, 0, 0x80) === 0, 'the display off (forced blank) is black at any brightness');
 }
 
 if (bad) { console.log(`${bad} FAILED`); process.exit(1); }

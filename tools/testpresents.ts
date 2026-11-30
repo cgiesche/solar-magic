@@ -78,8 +78,8 @@ const logoCells = (g: GamePicture) => [...g.tilemap].flatMap((e, i) => ((e & PIC
   check(play.ended && play.shown > 0x40 && play.frames > play.shown && lit >= 0x40 && !play.frame(), `played: ${play.frames} frames, ${play.shown} on the screen, the logo white in ${lit}`);
   // (#574) the play goes on after the game mode until the screen is black: the game's fade, a step every two frames
   const falls = (f: number[]) => f.every((v, i) => !i || v <= f[i - 1]);
-  // (the emulator's PPU draws brightness 0 as a sixteenth, not as black: the last frame is that)
-  const DARK = 16;
+  // (#583: the display at brightness 0 is black – every pixel 0 –, each frame before it has light left)
+  const DARK = 0;
   check(play.fading === fade.length && fade.length >= 28 && fade[0] > 200 && fade[fade.length - 1] <= DARK && fade.slice(0, -1).every((v) => v > DARK) && falls(fade) && new Set(fade).size >= 15
     && play.frames >= play.shown + play.fading,
     `it goes on after the screen's game mode until the screen is black: ${play.fading} frames of the game's fade, ${new Set(fade).size} steps of brightness, the last frame the display at brightness 0`);
