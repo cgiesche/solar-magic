@@ -566,6 +566,50 @@ clean game, and the title screen page shows what the game does then – played b
 from something the editor doesn't read – instead of a movement. The patch is installed only where the reads of the table found by emulation are the clean
 game's (`src/core/titlemovement.ts`, `tools/testtitlemovement.ts`).
 
+### Nintendo Presents picture
+
+Nintendo Presents is four OBJ on an empty screen. A picture (`src/core/presentspicture.ts`) gives it graphics
+files, a palette and a tilemap of its own, as a level has a background: seven slots of uncompressed 4bpp files (128
+tiles each), the 8 BG palettes and 32x28 tiles of 8x8 on BG1 in mode 1, the logo's OBJ over it or left out. The editor
+patch "Nintendo Presents picture" is installed when a picture is first written – not when the ROM is opened, since
+the community's patches of this screen use the same routine – and removed with the picture. Every picture after the
+first is written into the patch's data in place.
+
+Hook: `$0093EA` (7 bytes, `LDA #$01 : STA $0D9B : LDA #$20` in the game's setup of the screen, game mode 00: after the
+logo's graphics and the palette are uploaded, before the game's `JSR $93FD` writes the main and sub screen from X and
+Y). The routine does what the game did there, uploads the slots' files, the tilemap (LZ2, unpacked by the game's
+decompression at `$00B8DE` into its buffer `$7EAD00`) and the palette, sets BG1's tilemap and graphics addresses
+(`$2107`, `$210B`) and layer 1's Y position (`$1C`), and returns X with BG1 added to the main screen – and the OBJ
+taken out where the logo is left out. Nothing else of the game's code changes: the sound's code at `$0093C0` (5 bytes),
+which AddmusicK rewrites, is the game's, and so are the places of *Nintendo Presents Logo Expansion* (`$00939A`,
+`$0093B4`), *128x128 Nintendo Presents Logo* (`$00939A`, `$0093C6`, `$0093D4`), *Nintendo Presents Custom Palette*
+(`$0093D7`) and *Mode 7 Game Over Screen* (`$0093E6`).
+
+Where it goes, learned by emulation (`tools/testpresentspicture.ts`):
+
+| | |
+|---|---|
+| BG1's graphics | VRAM `$6000`. Tiles `000`–`07F` are the logo's file (GFX00) as the game has it loaded for the OBJ; the slots are tiles `080`–`3FF`: slots 1–3 at `$6800`–`$7FFF`, slots 4–7 past VRAM's end at `$0000`–`$1FFF` |
+| Tilemap | VRAM `$5C00`: the fourth screen of layer 3's tilemap, of which the game's sub screen shows the first |
+| Palette | CGRAM `$00`–`$7F`; colour `$00` also in `$0701`, from where the game's NMI writes the back area colour every frame. Colour `$64` is the game's: its NMI writes its flashing yellow there every frame, on this screen too |
+| Scroll | the game's NMI writes it from layer 1's position every frame; Y is -1, so that the console's first line is the tilemap's first |
+
+All of this the title screen's load writes anew: with a picture the title screen is the same machine as without –
+VRAM, CGRAM, the PPU's registers and RAM, byte for byte. (Layer 3's graphics at `$4000`–`$4FFF` are loaded once at
+power-on and `$2000`–`$2FFF` is never written by the load; the picture touches neither.) The time the logo shows and
+its sound are as before; the screen appears two frames later, the time the uploads take.
+
+A picture is not made where the emulated game shows that it would not fit: a registered patch's code writes VRAM,
+CGRAM, OAM or the game's copies of OAM and the palette before the title screen loads (a larger logo, a palette or an
+image of its own: the page names the patch), the game doesn't run its setup as far as the hook (a patch that replaces or skips the setup), or the hook's bytes
+are not the game's. A patch of the sound's
+code alone is none of these. Installed after the picture, a patch that changes the hook's 7 bytes is refused as a
+conflict; one of the other places is not (the two were not tried together).
+
+The editor's emulator draws a BG one line lower than the console (#570): there the picture starts at the screen's
+second line. The tilemap's last row, which the console never shows, is written as the first row upside down, so the
+emulator's top line is the picture's first.
+
 ### Level heights
 
 A horizontal level without layer 2 objects can be taller or shorter than the game's 27 rows, as in Lunar
@@ -1058,6 +1102,7 @@ not compatible with the respective feature.
 | `$05D915`, `$00F79D`, table `$06FA00` | Layer 2 scroll rates; RAM `$7F3660–$7F3665` |
 | `$00F713`, `$00F728`, `$00F7F4`, `$00F80C` | Sprite scroll fix; RAM `$7F3683–$7F3686` |
 | `$009C6F`, `$009C82`, `$009C93` | Title screen movement table (only once a recording needs more than the game's 34 pairs); `$1DF4` counts pairs |
+| `$0093EA` | Nintendo Presents picture (only once a picture is made); the screen's BG1 addresses, layer 1's Y `$1C`, the back area colour `$0701` |
 | `$05D928`, `$0586BB`, entrance options and screen exit flags `$009708`, `$0DA532`, `$0DA536`, the slanted pipe to the left `$00D2B2`, the midway entrance `$05D9B8`, `$05D9DE` (also by a screen exit, its flags `$05D7C5`), new-style exits `$05D7CE`, `$05D836`, `$0DA963`, `$0DA9D6`, `$0DA9EF`, `$058091`, ext. object table `$0DA118` (entry `$03`, the swapped screen jump), tables `$06CA00`, `$05DE00`, `$06FC00`, `$06FE00`, `$06CC00`, `$06CE00`, `$07E800`, `$07EA00`, `$07EC00`, `$07EE00`; finding a block `$00F478`, `$00F492`, `$00F49A`, `$0194D6`, `$019500`, `$019512`, `$01D97B`, `$01D981`, `$0292D9`, `$0292F9`, `$02930A`, `$0295C0`, `$0295EC`, `$0295FD`, `$02A6BA`, `$02A6CB`, `$02BA50`, `$02BA71`, `$02BA82`, `$02D15A`, `$02D18C`, `$02D19D`, `$03D793`; changing a tile `$00BEEC`, `$00BF41`, `$00C079`, `$00C0C6`, `$00C1B1`, `$00C3D3`; mode tables `$00BDA8`, `$00BDE8`, `$00BE28`, `$00BE68`; sprites `$02A82E`, `$02A968`, `$02AA5F`, `$02AB54`, `$02ABD0`, `$02AF3D`, `$02AFA7`, `$01AC3E`, `$02D038`, `$03B86A`; camera `$00F70D`; entrances `$05D7E0`, `$05DA17`; secondary entrances to the overworld `$05D836` | Level heights (Lunar Magic 3.00's entrances, their options); RAM `$7F3666–$7F3677`, `$7F3679`, Lunar Magic's `$13D7`, `$0BF6–$0CF5` |
 | `$008A7F`, `$0087AD`, `$0085E3`, `$0082B6`, `$0580B0`, `$0580B4`, `$0580BF`, `$0580C3`, `$058730`, `$058770`, `$0587D4`, `$0587DB`, `$05880B`, `$058812`, `$0586F7`, `$058A3A` | VRAM patch (SMWV): tilemaps relocated, taller levels' rows; RAM `$7F0000–$7F3654` |
 | Header `$00FFD5`, vectors `$00FFEA`, `$00FFEE`, `$00FFFC`, stubs `$00BA4E–$00BA59` (the rewritten bank bytes of long jumps are not hooks) | FastROM (SMWR) |
@@ -1111,6 +1156,9 @@ again.
 * `src/core/gfxnames.ts`: names of GFX/ExGFX files "SMWN" (the user's, or from an imported file's descriptive name).
 * `src/core/titlemovement.ts`: the title screen movement's run as recorded "SMWT" (Mario's position after every frame and
   how the run ended, for the sync check; the game reads none of it); test `tools/testtitlemovement.ts`.
+* `src/core/presentspicture.ts`: Nintendo Presents' picture "SMWI" (before the patch's routine, with the address of
+  its data: whether the logo shows, the slots' files, the tilemap's address, the palette); test
+  `tools/testpresentspicture.ts`.
 * `src/core/pkgreg.ts`, `src/ui/pkgtrack.ts`, `src/ui/packages.ts`: package registry "SMWK", observing,
   removing; the *Packages* tab.
 * `src/core/patchpkg.ts`: `.zip`, `patch.json`, defines.

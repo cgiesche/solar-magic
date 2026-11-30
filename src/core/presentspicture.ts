@@ -12,11 +12,11 @@
 // the sound's code at $0093C0, which AddmusicK rewrites, and of the places the community's patches of the screen take.
 //
 // Where it all goes in VRAM was learned by emulation (tools/testpresentspicture.ts keeps it checked):
-// - The game's NMI in this game mode writes the BG mode from its mirror (mode 1, as the patch needs it) and the
-//   scroll from the layers' positions every frame; the BG's tilemap and graphics addresses and the main screen
+// - The game's NMI in this game mode writes the BG mode (mode 1, as the picture needs it) and the scroll, from the
+//   layers' positions, every frame; the BG's tilemap and graphics addresses and the main screen
 //   stay as set. So the patch sets BG1's addresses and layer 1's Y position, which the title screen's load sets anew.
 //   The position is -1: the console's first line shown is a BG's second. (The editor's emulator shows a BG's first
-//   line there, so the picture one line lower than the console and, at the top, the last line of the tilemap's last
+//   line there (#570), so the picture one line lower than the console and, at the top, the last line of the tilemap's last
 //   row. That row, which the console never shows, is written as the first row upside down: the line is the picture's
 //   first, twice.)
 // - Of VRAM, the title screen's load writes anew the level's graphics ($0000–$1FFF), layer 3's tilemap ($5000–$5FFF)
@@ -288,7 +288,7 @@ export function pictureFit(emu: LevelEmulator): PictureFit {
   if (findData(rom) !== null) return { ok: true };
   const { setup, by } = presentsDrawing(emu), names = by.map((p) => p.name);
   if (by.length) return { ok: false, why: `Nintendo Presents is drawn by ${names.map((n) => `“${n}”`).join(', ')}: the picture's patch does not go with ${by.length > 1 ? 'them' : 'it'}`, by: names };
-  if (!setup) return { ok: false, why: 'The game does not run its own setup of Nintendo Presents, which the picture\'s patch hooks (a patch replaced or skips it)', by: names };
+  if (!setup) return { ok: false, why: 'The game does not run its own setup of Nintendo Presents, which the picture\'s patch hooks (a patch replaces or skips it)', by: names };
   const at = snesToPc(HOOK);
   if (!hookCode().every((v, i) => rom.data[at + i] === v)) return { ok: false, why: `The game's code at ${hx(HOOK, 6)}, which the picture's patch hooks, is not its own`, by: names };
   return { ok: true };

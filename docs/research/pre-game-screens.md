@@ -313,6 +313,23 @@ The picture by emulation; the four tiles' positions and numbers and the time as 
 mode reads, with the graphics file and the colours the ROM map names (2.1). Anything bigger is what the community's patches are for (section 4); the editor hosts them and shows the
 result.
 
+*Since (#565, `src/core/presentspicture.ts`):* the screen has a picture of its own by an editor patch – graphics files in
+slots, a palette and a tilemap on BG1, behind the logo. Learned by emulation on the way:
+
+- **The NMI of this game mode** writes the BG mode (`$2105` = `$09`: mode 1, whatever was set) and the scroll registers (from the
+  layers' positions) every frame; `$2107`–`$210C` and the main screen `$212C` stay as the setup left them, until the
+  title screen's load sets them.
+- **The setup runs with the screen off and no NMI** (`$00937D`, called first, does both; the game enables NMI
+  again at its end): a hook in it can upload any amount to VRAM. The picture's uploads take two frames.
+- **What of VRAM the title screen's load writes anew:** `$0000`–`$1FFF` (the level's graphics), `$5000`–`$5FFF` (layer
+  3's tilemap) and `$6000`–`$7FFF` (the sprites' graphics), and `$3000`–`$3FFF` (the tilemaps) but for a row in every
+  `$400`. Not `$2000`–`$2FFF` and not layer 3's graphics at `$4000`–`$4FFF`, which the game loads once at power-on.
+- **The game's NMI writes two things of its own on this screen:** the flashing yellow into CGRAM `$64`, and the
+  player's tiles (empty before a level) into `$6000`–`$601F`, `$6100`–`$611F` and `$67F0`–`$67FF` – tiles of the
+  logo's file the logo doesn't show.
+- **The sub screen** is layer 3 with colour math on the back area colour (`$212D` = `$04`, `$2131` = `$20`), its
+  tilemap blank: nothing of it shows, but a tilemap of BG1 put at `$5000` would.
+
 ### 5.5 Start of game
 
 One page: the intro (on or off, its level, its message with a link to the message editor, whether the game saves

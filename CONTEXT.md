@@ -236,6 +236,9 @@ _Avoid_: boot screens, front end, main menu
 **Nintendo Presents**: the logo at power-on: a few OBJ (the logo's **tiles**), shown for a **time** the game counts in frames. Its page has as fields what the emulated game was seen to read from the ROM – each tile's position, tile number and properties, the time – and names the graphics file the tiles are from; what the game computes (a patch's larger logo) is shown without a field.
 _Avoid_: intro logo, presents screen
 
+**Picture** (Nintendo Presents'): what the screen shows behind the logo, drawn by the editor's patch **Nintendo Presents picture**: graphics files (4bpp, 128 tiles each) in seven **slots**, a **palette** of its own (the 8 BG palettes; colour 0 is the back area colour) and a **tilemap** of 32x28 tiles of 8x8, each entry a tile of a slot with its palette, flips and priority – 896 tiles, so every tile of the screen may be another. The logo's tiles show over it or are left out. The clean game has none: the screen is empty but for the logo, and the patch is installed when a picture is first made. Where another patch draws the screen (a larger logo, an image of its own), no picture is made. Not the title screen picture, which is layer 3 of the title screen.
+_Avoid_: background (a level's layer 2), splash screen, logo image
+
 **Title screen**: what the game shows until a button is pressed: the **title screen level** (C7 in the clean game) with the title screen movement, the **title screen picture** on layer 3 over it (the logo, the frame and the copyright line: a 32x29 tilemap in Lunar Magic's layout, stripe image entry 03, $0084D3) and the **title screen colours**.
 _Avoid_: welcome screen, start screen, title logo
 
