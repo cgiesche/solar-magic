@@ -392,13 +392,7 @@ input.invalid, input.invalid:focus { outline: 1px solid var(--danger); border-co
 label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .game-field { padding: 2px 8px; }
 .game-num { width: 5em; }
-.game-colour { width: 3em; padding: 0; flex-shrink: 0; }
-.game-field-note { min-width: 0; }
-/* Nintendo Presents' page (presentspage.ts): the picture's tiles are dragged; the sprite palettes a row each */
-.game-canvas.presents-canvas { cursor: default; }
-canvas.presents-palettes { width: 100%; height: auto; aspect-ratio: 3 / 1; }
-.presents-side .game-field label.row { width: auto; color: inherit; }
-/* its side panel's tabs stay while the panel scrolls; the picture's palette: 16 swatches in a row, as wide as the panel */
+/* Nintendo Presents' page (presentspage.ts): its side panel's tabs stay while the panel scrolls; the picture's palette: 16 swatches in a row, as wide as the panel */
 .presents-tabs { position: sticky; top: 0; z-index: 4; background: var(--surface); }
 .presents-pal { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; padding: 4px 8px; }
 .presents-pal .pt-sw { width: auto; height: auto; aspect-ratio: 1; }

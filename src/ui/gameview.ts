@@ -5,8 +5,8 @@
 // (owborder.ts: each map's layer 3 fixed on the screen) and the menus' texts (menutext.ts: the cells of a menu's
 // stripe image, in place; the cursor's cells and the cells the game writes over are marked) – painted with layer 3's
 // 8x8 tiles as every brush editor paints (brushsurface.ts, ADR 0011); a stroke is one ROM edit when the mouse is
-// released. Nintendo Presents has a page of its own (presentspage.ts: the logo's tiles moved in the picture, what the
-// game reads the logo from as fields beside it; the picture behind the logo painted, presentspicpage.ts). The title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
+// released. Nintendo Presents has a page of its own (presentspage.ts: the screen is a picture the editor's patch
+// draws, to begin with the game's logo – painted, timed and made from an image there, presentspicpage.ts). The title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
 // game's at the playhead, played and recorded there. The other screens are pictures; an editor for one of them
 // replaces its picture in `showScreen`. "Start of game" (startpage.ts) is no screen: what a new save file starts with –
 // the intro, the lives, the start position, the initial level flags – beside the intro's picture.
@@ -242,7 +242,7 @@ export class GameView {
     return this.tab === 'border' ? this.border.key(e) : this.tab === 'title' ? this.moves.key(e) || this.surface.key(e) : this.menu ? this.menuSurface.key(e)
       : this.presentsShown ? this.presents.key(e) : false;
   }
-  // Nintendo Presents' page is no longer the one shown: its drag dropped, its play ended
+  // Nintendo Presents' page is no longer the one shown: its stroke dropped, its play ended
   private leavePresents(): void {
     this.presents.leave();
     this.presentsShown = false;

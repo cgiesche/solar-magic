@@ -1,33 +1,32 @@
-// Nintendo Presents' picture on its page (presentspage.ts): the screen behind the logo edited as a level's background
-// is (CONTEXT.md "Picture"; the model: core/presentspicture.ts, what is done with it: core/presentsedit.ts).
+// Nintendo Presents' picture on its page (presentspage.ts): the screen edited as a level's background is (CONTEXT.md
+// "Picture"; the model: core/presentspicture.ts, what is done with it: core/presentsedit.ts). Every ROM has the
+// picture – to begin with the game's logo.
 //
-// - Without a picture: "Make a picture" writes one that shows what the screen showed, which installs the editor's
-//   patch (one ROM edit; the assembler is loaded first). Where another patch draws the screen, the page says which.
 // - The tilemap is painted on the screen's picture with a brush of its entries as every brush editor paints (ADR
 //   0011, brushsurface.ts): a click or drag picks cells up, the right button paints, Esc cancels; a stroke is one ROM
-//   edit when the mouse is released. The brush's tiles are chosen from BG1's graphics as the machine has them – the
-//   logo's file, then the slots' – with palette, priority and flips (l3picker.ts, with 4bpp tiles).
+//   edit when the mouse is released. The brush's tiles are chosen from the slots' tiles as the machine has them, with
+//   palette, priority and flips (l3picker.ts, with 4bpp tiles).
 // - The palette: presentspalette.ts.
 // - The picture from an image file, chosen or dropped on the page: presentsimport.ts.
 // - The slots: a graphics file chosen for each from the files that fit, as a level's (gfxgallery.ts), with the way
-//   to the file in the graphics workspace; whether the logo shows over the picture; the picture removed.
-// - The timing (CONTEXT.md "Timing"), on the logo's tab where the game's time is without a picture: the fade in, the
-//   time and the fade out in frames, with the seconds beside. Where the picture's patch does not time the screen
-//   (another patch does), the page says so and the time stays the game's field.
+//   to the file in the graphics workspace – where the logo's tiles are drawn.
+// - The timing (CONTEXT.md "Timing"): the fade in, the time and the fade out in frames, with the seconds beside, and
+//   the game's own again.
+// - "Reset to the game's logo": the picture the ROM began with again, one ROM edit.
 //
 // The picture shown is the emulated game's: the machine that shows the screen, with the ROM's picture put (while a
 // stroke is painted or a colour dragged: with that). After a change of the picture's own bytes nothing is emulated
 // again (presentsedit.ts pictureOnlyChange).
 
 import type { App } from './app.ts';
-import { h, toast, checkbox } from './dom.ts';
+import { h, toast } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
-import { asarReady, loadAsar } from '../core/asar.ts';
-import { presentsPicture, writePicture, removePicture, fitsPictureSlot, pictureDataMask, pictureTiming, timingFit, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES,
-  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PictureFit } from '../core/presentspicture.ts';
-import { keptPictureFit, keptGameWrites, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, newPicture, changePicture, pictureOnlyChange,
+import { presentsPicture, resetPicture, gamePicture, fitsPictureSlot, pictureDataMask, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
+  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture } from '../core/presentspicture.ts';
+import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
   type PictureView, type PictureBrush } from '../core/presentsedit.ts';
+import { gameScreenKind } from '../core/pregame.ts';
 import { GFX_NONE, GFX_FILES, freeGfx, gfxHex } from '../core/patches.ts';
 import { hasGfx, readGfx, createGfx } from '../core/gfxfiles.ts';
 import { cgramToRGBA } from '../core/gfx.ts';
@@ -51,9 +50,8 @@ export interface PictureHost {
   app: App;
   canvas: HTMLCanvasElement; // the screen's picture, which the page draws
   status: (text: string) => void;
-  painting: () => boolean; // the picture is what the mouse works on now (one of its tabs is open, nothing is played)
+  painting: () => boolean; // the picture is what the mouse works on now (nothing is played)
   draw: () => void; // the screen's picture changed (PictureEditor.view): to draw
-  logoOver: (px: Uint32Array) => void; // the logo's tiles drawn over a picture of the screen (an image's preview)
   build: () => void; // the side panel to build again
 }
 
@@ -61,20 +59,18 @@ export class PictureEditor {
   readonly surface: BrushSurface; // the page's canvas with the brush's frames
   readonly palette: PicturePalette;
   view: PictureView | null = null; // the screen as the game draws it (with what is being painted)
-  pic: PresentsPicture | null = null; // the picture as in the ROM (null: none)
+  pic: PresentsPicture | null = null; // the picture as in the ROM (null: no screen shown yet)
   private host: PictureHost;
   private emu: LevelEmulator | null = null;
   private state: SnesState | null = null; // the machine that shows the screen
   private gen = 0; // the ROM's generation `state` is shown for, and where the picture's bytes were then
   private mask: Uint8Array | null = null;
-  private fit: PictureFit = { ok: true };
   private saved: Uint16Array | null = null; // the tilemap as written last (the ROM's, once its change is told)
   private map: Uint16Array | null = null; // the tilemap with the stroke being painted
   private live: Uint16Array | null = null; // the palette with a colour being dragged
   private brush: PictureBrush = { w: 1, h: 1, tiles: [PICTURE_FIRST_TILE] };
   private brushChosen = false; // (else: an empty tile, once the machine says which)
   private frame = 0; // the picture to draw at the next animation frame (painting)
-  private busy = ''; // what is waited for (the assembler loading)
   sheetPixels = 0; // the screen pixels per pixel the tile sheet is drawn at (0: none shown)
 
   constructor(host: PictureHost) {
@@ -94,7 +90,7 @@ export class PictureEditor {
     this.palette = new PicturePalette({
       colour: (i) => this.pic?.palette[i] ?? 0,
       screen: () => this.view?.cgram ?? null,
-      gameColours: () => (this.emu ? keptGameWrites(this.emu).colours : []),
+      gameColours: () => (this.emu ? keptGameColours(this.emu) : []),
       live: (changes) => { this.live = changes && this.pic ? this.pic.palette.slice() : null; if (changes && this.live) for (const [i, v] of changes) this.live[i] = v; this.redraw(); },
       write: (changes, what, key) => this.edit(what, (p) => { for (const [i, v] of changes) p.palette[i] = v & 0x7fff; }, key),
       build: () => host.build(),
@@ -103,31 +99,30 @@ export class PictureEditor {
 
   get painting(): boolean { return this.surface.painting; }
 
-  // The screen as reached (`state`: the machine showing it): the ROM's picture, what the game says of the screen.
+  // The screen as reached (`state`: the machine showing it): the ROM's picture.
   show(emu: LevelEmulator, state: SnesState): void {
     this.surface.drop();
     this.emu = emu;
     this.state = state;
     this.live = null;
     this.load(true);
-    this.fit = this.pic ? { ok: true } : keptPictureFit(emu);
   }
   // the ROM's picture, shown by the machine that shows the screen
   private load(all: boolean): void {
     const emu = this.emu!, rom = emu.rom;
     this.pic = presentsPicture(rom);
-    this.saved = this.pic ? this.pic.tilemap.slice() : null;
-    if (all || !this.painting) this.map = this.saved?.slice() ?? null;
+    this.saved = this.pic.tilemap.slice();
+    if (all || !this.painting) this.map = this.saved.slice();
     this.gen = rom.gen;
     this.mask = pictureDataMask(rom);
     this.view = pictureView(emu, this.state!, this.shown());
-    if (this.pic && !this.brushChosen) this.brush = { w: 1, h: 1, tiles: [this.blank()] };
+    if (!this.brushChosen) this.brush = { w: 1, h: 1, tiles: [this.blank()] };
   }
   // The ROM changed: whether only the picture's own bytes did – then the page is shown with the ROM's picture put into
   // the machine it has, nothing emulated again (a stroke being painted goes on). False: the screen is to be reached again.
   romChanged(): boolean {
     const emu = this.emu;
-    if (!emu || !this.state || !this.mask || !this.pic || emu.rom !== this.host.app.rom || !pictureOnlyChange(emu, this.gen, this.mask)) return false;
+    if (!emu || !this.state || !this.mask || emu.rom !== this.host.app.rom || !pictureOnlyChange(emu, this.gen, this.mask)) return false;
     this.live = null;
     this.load(false);
     return true;
@@ -166,9 +161,9 @@ export class PictureEditor {
       this.host.draw();
     });
   }
-  // the tile "Erase" paints with and a new picture is filled with
+  // the tile "Erase" paints with
   private blank(): number {
-    return this.view && this.emu ? blankPictureTile(this.view.vram, keptGameWrites(this.emu).tiles, this.view.charBase) : PICTURE_FIRST_TILE;
+    return this.view ? blankPictureTile(this.view.vram, this.view.charBase) : PICTURE_FIRST_TILE;
   }
 
   // ---- edits ----
@@ -176,7 +171,7 @@ export class PictureEditor {
   private edit(what: string, change: (pic: PresentsPicture) => void, key: string | null = null): boolean {
     const emu = this.emu;
     if (!emu) return false;
-    try { this.host.app.romEdit(`Nintendo Presents: ${what}`, () => { changePicture(emu, change); }, { key }); return true; } catch (e) {
+    try { this.host.app.romEdit(`Nintendo Presents: ${what}`, () => { changePicture(emu.rom, change); }, { key }); return true; } catch (e) {
       toast(message(e), 'error');
       this.leave();
       this.redraw();
@@ -190,23 +185,6 @@ export class PictureEditor {
     if (!map || !saved || map.every((e, i) => e === saved[i])) return;
     if (this.edit('picture painted', (p) => { p.tilemap.set(map); })) this.saved = map.slice();
   }
-  // the first picture: the patch installed with it (the assembler loaded first)
-  private make(): void {
-    const emu = this.emu, state = this.state, app = this.host.app;
-    if (!emu || !state || this.busy) return;
-    const put = () => {
-      try {
-        app.romEdit('Nintendo Presents: picture made', () => writePicture(emu, newPicture(emu, state)));
-        toast(`Nintendo Presents has a picture now: the editor's patch “${PICTURE_PATCH_NAME}” is installed. The screen shows what it showed until tiles are painted.`);
-      } catch (e) { toast(message(e), 'error'); }
-    };
-    if (asarReady()) { put(); return; }
-    this.busy = 'Loading the assembler …';
-    this.host.build();
-    const gen = app.rom.gen, done = () => { this.busy = ''; this.host.build(); };
-    loadAsar().then(() => { if (this.emu === emu && app.rom === emu.rom && app.rom.gen === gen && !presentsPicture(app.rom)) put(); else toast('The ROM changed meanwhile: no picture was made.'); done(); },
-      (e) => { toast(`The assembler did not load (${message(e)}): no picture was made.`, 'error'); done(); });
-  }
   // The picture from an image file (presentsimport.ts): the dialog that shows what the image becomes and writes it –
   // for the file given (one dropped on the page) or one chosen. Whether the file was taken: one that is no image is not.
   importImage(given?: File): boolean {
@@ -215,7 +193,7 @@ export class PictureEditor {
     this.leave();
     void (async () => {
       const file = given ?? await pickFile(PICTURE_IMAGE_ACCEPT);
-      if (file && this.emu === emu && this.state === state) await openPictureImport({ app: host.app, emu, state, logoOver: host.logoOver }, file);
+      if (file && this.emu === emu && this.state === state) await openPictureImport({ app: host.app, emu }, file);
     })().catch((e) => toast(message(e), 'error'));
     return true;
   }
@@ -223,16 +201,22 @@ export class PictureEditor {
     return h('button', { title: 'An image file (PNG and what else the browser reads; 256×224 pixels or smaller) becomes the picture: its colours reduced to 8 palettes of 15, its tiles written to new ExGFX files, shown before it is written. An image dropped on this page does the same.',
       onclick: () => { this.importImage(); } }, 'Picture from an image …');
   }
-  private remove(): void {
-    const app = this.host.app;
-    try { app.romEdit('Nintendo Presents: picture removed', () => removePicture(app.rom)); } catch (e) { toast(message(e), 'error'); }
+  // the picture the game's logo again: one ROM edit
+  private reset(): void {
+    const app = this.host.app, had = this.pic?.slots.filter((n) => n !== GFX_NONE) ?? [];
+    try {
+      let file = -1, made = false;
+      app.romEdit('Nintendo Presents: reset to the game\'s logo', () => { ({ file, made } = resetPicture(app.rom)); });
+      const left = [...new Set(had)].filter((n) => n !== file);
+      toast(`Nintendo Presents shows the game's logo again, its tiles in ${gfxName(file)}${made ? ' (a new file)' : ''}.${left.length ? ` ${left.map(gfxName).join(', ')} ${left.length === 1 ? 'stays' : 'stay'} in the ROM, no longer in a slot.` : ''} Ctrl+Z undoes it.`);
+    } catch (e) { toast(message(e), 'error'); }
   }
 
   // ---- the status bar ----
   // whose tile a tilemap entry's is, in words
   private tileOf(e: number): string {
     const t = e & PIC.tile, pic = this.pic;
-    if (t < PICTURE_FIRST_TILE) return `tile ${hex(t)} of the logo's graphics file`;
+    if (t < PICTURE_FIRST_TILE) return `tile ${hex(t)} of the game's sprite graphics, not the picture's`;
     const k = Math.floor((t - PICTURE_FIRST_TILE) / SLOT_TILES), n = pic?.slots[k] ?? GFX_NONE;
     return `slot ${k + 1}${n === GFX_NONE ? ' (no file)' : ` (${gfxName(n)})`} tile ${hex((t - PICTURE_FIRST_TILE) % SLOT_TILES)}`;
   }
@@ -245,28 +229,10 @@ export class PictureEditor {
 
   // ---- the side panel ----
   private about(text: string): HTMLElement { return h('p', { class: 'hint game-screen-about' }, text); }
-  // what the tabs of the picture show while there is none: how to make one, or why none can be made
-  private none(): HTMLElement[] {
-    const fit = this.fit;
-    if (!fit.ok) {
-      return [h('div', { class: 'panel-title' }, 'Picture'), h('div', { class: 'warn-box presents-box' }, `No picture can be made here. ${fit.why}.`),
-        this.about('The picture behind the logo is drawn by a patch of the editor\'s, which hooks the game\'s own setup of this screen.')];
-    }
-    const make = h('button', { class: 'primary', disabled: !!this.busy, title: `Installs the editor's patch “${PICTURE_PATCH_NAME}” and writes a picture that shows what the screen shows now: one ROM edit, undone as one`, onclick: () => this.make() }, 'Make a picture');
-    return [h('div', { class: 'panel-title' }, 'Picture'),
-      this.about('The game\'s screen is empty but for the logo. A picture gives it a background as a level has one: graphics files in seven slots, a palette of its own and a tilemap of 32×28 tiles, painted here.'),
-      this.about(`The first picture installs a patch of the editor's (“${PICTURE_PATCH_NAME}”), which draws it; “Remove the picture” takes both out again.`),
-      h('div', { class: 'prop game-field' }, make, this.busy ? h('span', { class: 'hint' }, this.busy) : null),
-      this.about('Or the picture is made from an image file – chosen here or dropped on the page:'),
-      h('div', { class: 'prop game-field' }, this.importButton())];
-  }
-
-  // The section "Time" of the logo's tab with a picture whose patch times the screen: the fade in, the time and the
-  // fade out, each a number of frames with its seconds; a change is one ROM edit, after which the game is run to the
-  // screen again. null: the game times the screen (no picture, or one beside another patch's timing: `timingNote`).
-  timeFields(): HTMLElement[] | null {
-    const pic = this.pic, emu = this.emu;
-    if (!pic || !emu || !pictureTiming(emu.rom)) return null;
+  // The section "Time": the fade in, the time and the fade out, each a number of frames with its seconds; a change is
+  // one ROM edit, after which the game is run to the screen again. With them `play`, the button that plays the
+  // screen, and – where the timing is not the game's – the way back to it.
+  private timeFields(pic: PresentsPicture, play: HTMLElement): HTMLElement[] {
     const field = (label: string, title: string, value: number, min: number, max: number, what: (v: number) => string, set: (p: PresentsPicture, v: number) => void, none = ''): HTMLElement => {
       const inp = h('input', { type: 'number', min, max, value: String(value), class: 'game-num' });
       inp.addEventListener('change', () => {
@@ -276,35 +242,30 @@ export class PictureEditor {
       return h('div', { class: 'prop game-field', title }, h('label', null, label), inp, h('span', { class: 'hint' }, value || !none ? `≈ ${(value / FPS).toFixed(1)} s` : none));
     };
     const frames = (v: number) => `${v} frame${v === 1 ? '' : 's'}`;
+    const game = gamePicture(this.host.app.rom).time, own = pic.fadeIn !== 0 || pic.fadeOut !== 0 || pic.time !== game;
     return [
       field('Fade in', `The frames the screen takes from black to full brightness (0–${MAX_FADE}; 0: none – the screen is there at once, as in the game)`, pic.fadeIn, 0, MAX_FADE,
         (v) => (v ? `fade in ${frames(v)}` : 'no fade in'), (p, v) => { p.fadeIn = v; }, 'none'),
-      field('Frames', `The frames the screen shows at full brightness, after the fade in (1–${MAX_TIME}; 60 frames are a second). The picture's patch counts them: the game's own byte holds 255.`, pic.time, 1, MAX_TIME,
+      field('Frames', `The frames the screen shows at full brightness, after the fade in (1–${MAX_TIME}; 60 frames are a second; the game's: ${game})`, pic.time, 1, MAX_TIME,
         (v) => `time ${frames(v)}`, (p, v) => { p.time = v; }),
       field('Fade out', `The frames the screen takes to black (0–${MAX_FADE}; 0: the game's own fade, a step of brightness every two frames)`, pic.fadeOut, 0, MAX_FADE,
         (v) => (v ? `fade out ${frames(v)}` : 'the game\'s fade out'), (p, v) => { p.fadeOut = v; }, 'the game\'s own'),
-      this.about('The picture\'s patch times the screen. After the time the game loads graphics – the picture stands for about half a second more – and then the screen fades out.'),
+      h('div', { class: 'prop game-field' }, h('label', null, 'Screen'), play,
+        own ? h('button', { title: `No fade in, ${frames(game)}, the game's own fade out: the screen timed as the game times it`, onclick: () => { this.edit('the game\'s timing', (p) => { p.fadeIn = p.fadeOut = 0; p.time = game; }); } }, 'The game\'s timing') : null),
+      this.about('After the time the game loads graphics – the picture stands for about half a second more – and then the screen fades out.'),
     ];
-  }
-  // what to say at the game's time field: how fades and a longer time are had, or why the picture has none
-  timingNote(): string {
-    const emu = this.emu;
-    if (!emu) return '';
-    if (!this.pic) return this.fit.ok ? 'A fade in, a fade out and a time of more than 255 frames come with a picture (tab “Picture”).' : '';
-    const fit = timingFit(emu);
-    return fit.ok ? '' : `No fades and no longer time here. ${fit.why}.`;
   }
 
   // the Paint tab: the brush chosen from BG1's tiles as the machine has them
   paintPanel(side: HTMLElement): HTMLElement[] {
     this.sheetPixels = 0;
     const view = this.view;
-    if (!this.pic || !view) return this.none();
+    if (!view) return [];
     const body = h('div', { class: 'presents-paint' }), w = side.clientWidth;
     layer3Picker(body, view, this.brush, (nb) => this.setBrush(nb), {
-      pixels: this.sheetPixels = fillPixels(w, SHEET), shown: w / SHEET, from: 'the picture', bpp: 4, tiles: PICTURE_TILES, blank: this.blank(),
-      prioTitle: 'In front of the logo\'s tiles of priority 2 and lower (tilemap priority; without it: of priority 1 and lower)',
-      hint: `click tiles here or on the picture (drag: block). Tiles 000–07F are the logo's graphics file as the game has it loaded, ${hex(PICTURE_FIRST_TILE, 3)}–${hex(PICTURE_TILES - 1, 3)} the seven slots' (${hex(SLOT_TILES)} each; the tab “Picture” has their files).`,
+      pixels: this.sheetPixels = fillPixels(w, SHEET), shown: w / SHEET, from: 'the picture', bpp: 4, first: PICTURE_FIRST_TILE, tiles: PICTURE_TILES - PICTURE_FIRST_TILE, blank: this.blank(),
+      prioTitle: 'The tilemap\'s priority bit: nothing else is drawn on this screen, so it shows no difference',
+      hint: `click tiles here or on the picture (drag: block). The tiles are the ${PICTURE_SLOTS} slots', ${hex(SLOT_TILES)} each from ${hex(PICTURE_FIRST_TILE, 3)} on: the tab “Picture” has their files.`,
     });
     return [h('div', { class: 'panel-title' }, 'Paint', h('span', { class: 'hint' }, PAINT_TITLE)), body];
   }
@@ -314,15 +275,20 @@ export class PictureEditor {
   }
 
   palettePanel(): HTMLElement[] {
-    return this.pic ? this.palette.panel() : this.none();
+    return this.pic ? this.palette.panel() : [];
   }
 
-  // the Picture tab: the slots' files, the logo over the picture, the picture removed
-  picturePanel(): HTMLElement[] {
+  // the Picture tab: the screen's time (`play`: the button that plays it), the slots' files, the picture from an
+  // image, the game's logo again
+  picturePanel(play: HTMLElement): HTMLElement[] {
     const pic = this.pic, app = this.host.app;
-    if (!pic) return this.none();
-    const out: HTMLElement[] = [h('div', { class: 'panel-title' }, 'Graphics slots'),
-      this.about(`Seven slots of ${hex(SLOT_TILES)} tiles each: uncompressed 4bpp graphics files (ExGFX), as a level's slots take them. A slot's tiles are the tilemap's ${hex(SLOT_TILES)} after the slot before's.`)];
+    if (!pic) return [];
+    const kind = gameScreenKind('presents');
+    const out: HTMLElement[] = [h('div', { class: 'panel-title' }, kind.name),
+      this.about(`${kind.about}: a picture of 32×28 tiles with graphics files in ${PICTURE_SLOTS} slots and a palette of its own, drawn by the editor's patch “${PICTURE_PATCH_NAME}”. To begin with it is the game's logo. Paint it here, draw its tiles in the graphics workspace, or make it from an image.`),
+      h('div', { class: 'panel-title' }, 'Time'), ...this.timeFields(pic, play),
+      h('div', { class: 'panel-title' }, 'Graphics slots'),
+      this.about(`${PICTURE_SLOTS} slots of ${hex(SLOT_TILES)} tiles each: uncompressed 4bpp graphics files (ExGFX), as a level's slots take them. A slot's tiles are the tilemap's ${hex(SLOT_TILES)} after the slot before's.`)];
     pic.slots.forEach((n, k) => {
       const first = PICTURE_FIRST_TILE + k * SLOT_TILES, range = `${hex(first, 3)}–${hex(first + SLOT_TILES - 1, 3)}`;
       const file = n === GFX_NONE ? h('span', { class: 'hint' }, 'no file')
@@ -330,15 +296,13 @@ export class PictureEditor {
       out.push(h('div', { class: 'prop game-field', title: `Slot ${k + 1}: the tilemap's tiles ${range}` }, h('label', null, `Slot ${k + 1}`, h('span', { class: 'hint mono' }, ` ${range}`)), file,
         h('button', { title: `Choose slot ${k + 1}'s graphics file`, onclick: () => void this.chooseSlot(k) }, 'Choose …')));
     });
+    if (pic.slots.every((n) => n !== GFX_NONE)) out.push(this.about('With a file in every slot the game needs a frame more to load the picture: the screen is black a frame longer before it shows.'));
     out.push(h('div', { class: 'panel-title' }, 'From an image'),
       this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written.'),
-      h('div', { class: 'prop game-field' }, this.importButton()));
-    out.push(h('div', { class: 'panel-title' }, 'Logo'),
-      h('div', { class: 'prop game-field' }, checkbox('The logo shows over the picture', 'Off: the picture alone – the logo\'s tiles are not drawn (the game still plays its sound and waits its time)', pic.logo,
-        (on) => { this.edit(on ? 'logo over the picture' : 'picture without the logo', (p) => { p.logo = on; }); })),
-      h('div', { class: 'panel-title' }, 'Picture'),
-      this.about(`Drawn by the editor's patch “${PICTURE_PATCH_NAME}”. Removing the picture takes the patch out too: the screen is the game's again.`),
-      h('div', { class: 'prop game-field' }, h('button', { class: 'danger', title: 'The picture and its patch taken out of the ROM: one ROM edit, undone as one. The slots\' graphics files stay.', onclick: () => this.remove() }, 'Remove the picture')));
+      h('div', { class: 'prop game-field' }, this.importButton()),
+      h('div', { class: 'panel-title' }, 'The game\'s logo'),
+      this.about('The picture as the ROM began with it: the game\'s logo on its black screen – the tilemap, the palette and the logo\'s tiles in the first slot. The fades and the time stay; the graphics files the picture has now stay in the ROM.'),
+      h('div', { class: 'prop game-field' }, h('button', { title: 'The picture is the game\'s logo again: one ROM edit, undone as one. The logo\'s tiles are taken from a graphics file that still has them, else written to a new ExGFX file – a file drawn over is left as it is.', onclick: () => this.reset() }, 'Reset to the game\'s logo')));
     return out;
   }
 

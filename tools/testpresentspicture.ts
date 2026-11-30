@@ -1,25 +1,28 @@
-// Nintendo Presents' picture (presentspicture.ts): a picture written – its patch installed then, not before – and the
-// game emulated from power-on: VRAM, CGRAM and the screen are the picture's, pixel by pixel, the clean game's logo
-// over it or left out; the time, the sound and the title screen after it are as without; written again, removed (the
-// ROM as before); what can't be written; a screen another patch draws, or the game sets up another way, gets none.
-// The picture's timing: the screen's brightness over the frames is the fades set, the game mode lasts the time set
-// (more than the game's byte holds too), the title screen after it is the same machine; beside a patch that fades or
-// times the screen itself the picture is made without, and the time is the game's.
+// Nintendo Presents' picture (presentspicture.ts), whose patch every ROM the editor opens has: the game emulated from
+// power-on shows, as opened, the clean game's screen – every frame pixel for pixel, its time, its sound, the title
+// screen after it –, the game's logo taken over as tiles of a graphics file of the picture's own; a picture written:
+// VRAM, CGRAM and the screen are the picture's, pixel by pixel, the game's OBJ not drawn; written again; what can't
+// be written; reset to the game's logo. The picture's timing: the screen's brightness over the frames is the fades
+// set, the game mode lasts the time set (more than the game's byte holds too), the title screen after it is the same
+// machine. A patch that changes one of the patch's hooks is refused; one of the sound's code beside it works.
+import { crc32 } from 'node:zlib';
 import { Rom, snesToPc } from '../src/core/rom.ts';
 import { Snes, type SnesState } from '../src/core/snes.ts';
 import { PPU } from '../src/core/ppu.ts';
 import { LevelEmulator } from '../src/core/levelemu.ts';
 import { GM, RAM } from '../src/core/ram.ts';
 import { loadAsar } from '../src/core/asar.ts';
-import { applyPatch } from '../src/core/patchapply.ts';
+import { applyPatch, uninstallPatch } from '../src/core/patchapply.ts';
 import { listPatches } from '../src/core/patchreg.ts';
-import { importGfxFile } from '../src/core/gfxfiles.ts';
+import { importGfxFile, gfxBytes } from '../src/core/gfxfiles.ts';
 import { decodeTile } from '../src/core/gfx.ts';
 import { reachScreens } from '../src/core/pregame.ts';
-import { learnPresents } from '../src/core/presents.ts';
-import { emptyPicture, writePicture, removePicture, presentsPicture, picturePatch, pictureFit, presentsDrawing, gameColours, shownPicture, fitsPictureSlot, pictureTile,
-  pictureTiming, timingFit, gameWrites, fadeInBrightness, fadeOutBrightness, GAME_TIME, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
-import { editorImage } from './fixture.ts';
+import { drive } from '../src/core/drive.ts';
+import { gamePictureOf } from '../src/core/presents.ts';
+import { emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, fitsPictureSlot, pictureTile,
+  fadeInBrightness, fadeOutBrightness, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
+import { GFX_NONE } from '../src/core/patches.ts';
+import { editorImage, cleanImage } from './fixture.ts';
 
 let bad = 0;
 const check = (ok: boolean, what: string) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) bad++; };
@@ -39,6 +42,8 @@ interface Run {
   torn: number; // lit frames after Nintendo Presents, before the screen goes off for the title screen's load, that show another picture
   title: Snes; // the machine on the title screen
   bright: number[]; // the screen's brightness, each frame from the first Nintendo Presents shows in until the screen goes off for the title screen's load
+  frames: number[]; // every frame's picture from power-on (its pixels' checksum), until the screen goes off for the title screen's load
+  objs: boolean; // OBJ on the main screen, in the middle of the screen's frames
 }
 function run(rom: Rom): Run {
   const s = new Snes(rom.data), ppu = new PPU(s), w = s.wram, sound: string[] = [], ports: string[] = [];
@@ -46,28 +51,29 @@ function run(rom: Rom): Run {
   s.hook = { onWramWrite: (a, v) => { if ((a === RAM.sfxRequest || a === RAM.musicRequest) && v && w[RAM.gameMode] < GM.title) sound.push(`${a.toString(16)}=${v}`); } };
   s.powerOn();
   let first = -1, time = 0, frame: Uint32Array | null = null, state: SnesState | null = null, torn = 0, key = '', loading = false;
-  const bright: number[] = [];
-  let lit = -1;
-  const shows = () => { const p = shownPicture(s.saveState()); return p ? `${p.tilemap.join()}|${p.palette.filter((_, i) => !GAME.includes(i)).join()}|${p.tiles.subarray(PICTURE_FIRST_TILE * 64).join()}` : ''; };
+  const bright: number[] = [], frames: number[] = [];
+  let lit = -1, objs = false;
+  const shows = () => { const p = shownPicture(s.saveState()); return `${p.tilemap.join()}|${p.palette.filter((_, i) => !GAME.includes(i)).join()}|${p.tiles.subarray(PICTURE_FIRST_TILE * 64).join()}`; };
   for (let f = 0; f < 6000 && w[RAM.gameMode] !== GM.title; f++) {
     s.runFrame();
     const m = w[RAM.gameMode], inidisp = s.ppuRegs[0x00], last = lit;
     lit = inidisp;
+    if (!loading) frames.push(crc32(new Uint8Array(ppu.frame.buffer, ppu.frame.byteOffset, ppu.frame.byteLength)));
     if (first >= 0 || m === GM.presents) { if (inidisp & 0x80) loading = true; else if (!loading) bright.push(inidisp & 0x0f); }
     if (m === GM.presents) {
       if (first < 0) first = f;
       ports.push(Array.from(s.apuIn).join('.'));
       ++time;
       // (the picture taken at the screen's 32nd frame, or the first after it that is lit as the one before – with a fade in: after it)
-      if (!frame && time >= 32 && (inidisp & 0x0f) && inidisp === last) { frame = ppu.frame.slice(); state = s.saveState(); key = shows(); }
+      if (!frame && time >= 32 && (inidisp & 0x0f) && inidisp === last) { frame = ppu.frame.slice(); state = s.saveState(); key = shows(); objs = !!(s.ppuRegs[0x2c] & 0x10); }
     } else if (first >= 0 && inidisp & 0x80) loading = true; // (the screen off: the title screen loads)
     else if (first >= 0 && !loading && (inidisp & 0x0f) && shows() !== key) torn++;
   }
   s.hook = null;
-  return { first, time, frame: frame!, state: state!, sound: sound.join(' '), ports: ports.join(' '), torn, title: s, bright };
+  return { first, time, frame: frame!, state: state!, sound: sound.join(' '), ports: ports.join(' '), torn, title: s, bright, frames, objs };
 }
 
-// The picture's screen as colours (15 bit), without the logo: each entry's tile from its slot's file, flipped, in its
+// The picture's screen as colours (15 bit): each entry's tile from its slot's file, flipped, in its
 // palette; a pixel of colour 0 is the back area colour.
 function expected(pic: PresentsPicture, files: Map<number, Uint8Array>): Uint16Array {
   const out = new Uint16Array(W * H), px = new Uint8Array(64);
@@ -98,7 +104,7 @@ function wrongPixels(frame: Uint32Array, colours: Uint16Array): number {
 
 // a test picture: three files in the first, a middle and the last slot, every tile of the screen another entry
 function testPicture(rom: Rom): { pic: PresentsPicture; files: Map<number, Uint8Array> } {
-  const pic = emptyPicture(), files = new Map<number, Uint8Array>(), used = [0, 3, PICTURE_SLOTS - 1];
+  const pic = emptyPicture(presentsPicture(rom).time), files = new Map<number, Uint8Array>(), used = [0, 3, PICTURE_SLOTS - 1];
   used.forEach((k, j) => {
     const d = new Uint8Array(SLOT_BYTES), n = 0x80 + j;
     for (let i = 0; i < d.length; i++) d[i] = (i * (j + 3) * 13 + (i >> 5) * 7 + j) & 0xff;
@@ -112,118 +118,180 @@ function testPicture(rom: Rom): { pic: PresentsPicture; files: Map<number, Uint8
   }
   return { pic, files };
 }
-const samePicture = (a: PresentsPicture | null, b: PresentsPicture) => !!a && same(a.slots, b.slots) && same(a.palette, b.palette) && same(a.tilemap, b.tilemap) && a.logo === b.logo
+const samePicture = (a: PresentsPicture | null, b: PresentsPicture) => !!a && same(a.slots, b.slots) && same(a.palette, b.palette) && same(a.tilemap, b.tilemap)
   && a.fadeIn === b.fadeIn && a.time === b.time && a.fadeOut === b.fadeOut;
 const rats = (rom: Rom) => rom.scanRats().length;
-// the ROM's blocks in free space, whatever their place
-const payloads = (rom: Rom) => rom.scanRats().map((b) => rom.data.subarray(b.start + 8, b.start + 8 + b.size).join()).sort().join('|');
+const sameMachine = (a: Snes, b: Snes) => same(a.vram, b.vram) && same(a.cgram, b.cgram) && same(a.ppuRegs, b.ppuRegs) && same(a.wram, b.wram) && same(a.oam, b.oam);
+function samePictureShown(st: SnesState, pic: PresentsPicture): boolean {
+  const p = shownPicture(st);
+  return same(p.tilemap, pic.tilemap) && samePalette(p.palette, pic.palette);
+}
+const HOOK = snesToPc(0x0093ea), TICK = snesToPc(0x00940f);
 
 // the palette's colours the game writes itself every frame (its flashing yellow): not compared
 const GAME = gameColours(new LevelEmulator(fresh()));
 const samePalette = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((x, i) => x === b[i] || GAME.includes(i));
-const clean = run(fresh());
 check(same(GAME, [0x64]), `the game writes one of the palette's colours itself while the screen shows: ${GAME.map((c) => c.toString(16)).join(', ')}`);
-{
-  // without a picture: nothing is read as one, nothing of the ROM changed by asking
-  const rom = fresh(), emu = new LevelEmulator(rom);
-  check(presentsPicture(rom) === null && picturePatch(rom) === null && shownPicture(clean.state) === null, 'the clean game: no picture in the ROM, none shown');
-  const d = presentsDrawing(emu), fit = pictureFit(emu);
-  check(d.setup && d.by.length === 0 && fit.ok, 'the clean game runs its setup of the screen as far as the hook, no patch draws: a picture can be made');
-  check(emu.snes.hook === null && same(rom.data, base), 'asking changed nothing of the ROM, the emulator left without a hook');
 
-  // a picture written: the patch installed, the data read back
-  const { pic, files } = testPicture(rom), before = rom.data.slice(), blocks = payloads(rom);
-  const t0 = Date.now();
-  writePicture(emu, pic);
-  const ms = Date.now() - t0, entry = picturePatch(rom), blocks1 = rats(rom);
-  check(!!entry && samePicture(presentsPicture(rom), pic), `written: the patch installed, the picture read back (${ms} ms)`);
-  const hook = snesToPc(0x0093ea);
-  const tick = snesToPc(0x00940f);
+// The references: the clean game itself, and the ROM as the editor opens it with the picture's patch taken out again
+// (the game's code at the hooks its own; the other editor patches there, which the title screen's machine shows).
+const game = run(new Rom(cleanImage()));
+const withoutRom = fresh();
+uninstallPatch(withoutRom, picturePatch(withoutRom)!.id);
+const without = run(withoutRom);
+const opened = run(fresh());
+const GAME_TIME = presentsPicture(fresh()).time;
+
+// ---- the ROM as opened: the game's screen ----
+{
+  const rom = fresh(), pic = presentsPicture(rom), kept = gamePicture(rom), learned = gamePictureOf(new Rom(cleanImage()).data);
+  check(!!picturePatch(rom) && listPatches(rom).filter((p) => p.kind === 'presentspic').length === 1, 'the ROM as opened has the picture\'s patch');
   let changed = 0, outside = 0;
-  for (let o = 0; o < 0x80000; o++) if (rom.data[o] !== before[o]) { changed++; if ((o < hook || o >= hook + 7) && (o < tick || o >= tick + 5) && !(o >= 0x7fd7 && o < 0x7fe0)) outside++; }
-  check(changed > 0 && outside === 0 && same(rom.data.subarray(snesToPc(0x0093c0), snesToPc(0x0093c5)), base.subarray(snesToPc(0x0093c0), snesToPc(0x0093c5))),
-    `of the game's code only the 7 bytes at $0093EA and the 5 at $00940F changed; the sound's code at $0093C0 is the game's (${changed} bytes, ${outside} elsewhere)`);
-  check(pictureTiming(rom) && timingFit(emu).ok && pic.fadeIn === 0 && pic.fadeOut === 0 && pic.time === GAME_TIME, 'the patch times the screen: no fades, the clean game\'s time');
+  for (let o = 0; o < 0x80000; o++) if (rom.data[o] !== withoutRom.data[o]) { changed++; if ((o < HOOK || o >= HOOK + 7) && (o < TICK || o >= TICK + 5) && !(o >= 0x7fd7 && o < 0x7fe0)) outside++; }
+  const c0 = new Rom(cleanImage()).data, snd = snesToPc(0x0093c0);
+  check(changed > 0 && outside === 0 && same(rom.data.subarray(snd, snd + 5), c0.subarray(snd, snd + 5)) && same(withoutRom.data.subarray(HOOK, HOOK + 7), c0.subarray(HOOK, HOOK + 7)) && same(withoutRom.data.subarray(TICK, TICK + 12), c0.subarray(TICK, TICK + 12)),
+    `of the game's code the patch has only the 7 bytes at $0093EA and the 5 at $00940F; the sound's code at $0093C0 is the game's (${changed} bytes, ${outside} elsewhere)`);
+  check(same(kept.file, learned.file) && same(kept.palette, learned.palette) && same(kept.tilemap, learned.tilemap) && kept.time === learned.time,
+    'the game\'s logo kept in the ROM is what the emulated clean game shows');
+  const file = pic.slots[0], bytes = gfxBytes(rom, file);
+  check(same(pic.tilemap, kept.tilemap) && same(pic.palette, kept.palette) && pic.slots.slice(1).every((n) => n === GFX_NONE) && fitsPictureSlot(rom, file) && !!bytes && same(bytes.data, kept.file) && file >= 0xd00,
+    `the picture is the game's logo: its tilemap and palette, its tiles in a graphics file of its own in the first slot (${file.toString(16)}: clear of the numbers a hack's files take)`);
+  check(pic.fadeIn === 0 && pic.fadeOut === 0 && pic.time === kept.time && pic.time === 0x40, `no fades, and the time the clean game counts (${pic.time} frames)`);
+  // the logo as tiles: 16 of them in two rows of the tilemap, in the file as they lie on the screen, the rest the empty tile
+  const used = [...pic.tilemap].flatMap((e, i) => ((e & PIC.tile) !== PICTURE_FIRST_TILE ? [i] : []));
+  const x0 = Math.min(...used.map((i) => i % PICTURE_COLS)), y0 = Math.floor(used[0] / PICTURE_COLS);
+  const px = new Uint8Array(64), lit = (t: number) => { decodeTile(kept.file, t * 32, 4, px); return px.some((p) => p); };
+  const tiles = Array.from({ length: SLOT_TILES }, (_, t) => t).filter(lit);
+  check(used.length > 8 && used.length === tiles.length && !lit(0) && used.every((i) => (pic.tilemap[i] & PIC.tile) === pictureTile(0, 1 + (Math.floor(i / PICTURE_COLS) - y0) * 16 + (i % PICTURE_COLS) - x0)),
+    `the logo is ${used.length} tiles from column ${x0}, row ${y0}, in the file as they lie on the screen, beside its empty first tile (${tiles.map((t) => t.toString(16)).join(' ')})`);
+
+  // The game emulated. Against the same ROM without the picture's patch: every frame from power-on.
+  check(same(opened.frames, without.frames) && opened.frames.length > opened.first + opened.time && opened.first === without.first && new Set(opened.frames).size > 15,
+    `emulated from power-on, every frame until the screen goes off for the title screen's load is, pixel for pixel, the frame the same ROM without the picture's patch shows (${opened.frames.length} frames, ${new Set(opened.frames).size} different pictures; the screen comes in frame ${opened.first})`);
+  check(opened.time === without.time && same(opened.bright, without.bright) && opened.sound === without.sound && opened.sound !== '' && opened.ports === without.ports,
+    `its time, the brightness of every frame and the sound are as without the patch: ${opened.time} frames, asked for ${opened.sound}, the driver's ports the same every frame`);
+  check(sameMachine(without.title, opened.title), 'the title screen after it: VRAM, CGRAM, the PPU\'s registers, RAM and OAM as without the picture\'s patch');
+  // Against the clean game itself, which the editor's other patches make faster where it loads (it gets to the screen
+  // in another frame and unpacks GFX32/33 in more frames): the screen's frames while the game counts its time, and
+  // after them the same pictures in the same order.
+  const ours = opened.frames.slice(opened.first), theirs = game.frames.slice(game.first);
+  const order = (f: number[]) => f.filter((v, i) => v !== f[i - 1]);
+  check(same(ours.slice(0, GAME_TIME), theirs.slice(0, GAME_TIME)) && same(order(ours), order(theirs)) && same(opened.frame, game.frame) && opened.sound === game.sound,
+    `against the clean game: the screen's frames are its own, pixel for pixel – every frame of the ${GAME_TIME} it counts, and then the same ${order(theirs).length} pictures in their order (it shows the screen ${game.time} frames, this ROM ${opened.time}: the editor's other patches load faster)`);
+  check(game.objs && !opened.objs && game.frame.some((p) => p !== game.frame[0]), 'the clean game draws the logo as OBJ; the ROM as opened has no OBJ on the main screen: the logo is the picture\'s');
+  check(opened.torn === 0 && samePictureShown(opened.state, pic), 'while the screen fades out and the title screen loads, no lit frame shows another picture');
+  const emu = new LevelEmulator(rom), pr = reachScreens(emu).find((x) => x.id === 'presents');
+  check(!!pr && samePictureShown(pr.state, pic), 'reached as a screen of the pre-game with the picture');
+}
+
+// ---- a picture written ----
+{
+  const rom = fresh();
+  const { pic, files } = testPicture(rom), blocks1 = rats(rom), at0 = rom.data.slice(0, 0x80000);
+  const t0 = Date.now();
+  writePicture(rom, pic);
+  const ms = Date.now() - t0;
+  check(samePicture(presentsPicture(rom), pic) && rats(rom) === blocks1 && same(rom.data.subarray(0, 0x80000), at0), `written: the picture read back, no block more in the ROM, the game's 512 KB untouched (${ms} ms)`);
 
   // the game emulated: VRAM, CGRAM and the screen are the picture's
   const r = run(rom), shown = shownPicture(r.state);
-  check(!!shown && same(shown.tilemap, pic.tilemap) && samePalette(shown.palette, pic.palette), 'emulated to Nintendo Presents: BG1\'s tilemap and the palette in CGRAM are the picture\'s');
+  check(same(shown.tilemap, pic.tilemap) && samePalette(shown.palette, pic.palette), 'emulated to Nintendo Presents: BG1\'s tilemap and the palette in CGRAM are the picture\'s');
   let tiles = 0;
   const px = new Uint8Array(64);
   pic.slots.forEach((n, k) => {
     if (!files.has(n)) return;
-    for (let t = 0; t < SLOT_TILES; t++) { decodeTile(files.get(n)!, t * 32, 4, px); const at = pictureTile(k, t) * 64; if (px.every((p, i) => shown!.tiles[at + i] === p)) tiles++; }
+    for (let t = 0; t < SLOT_TILES; t++) { decodeTile(files.get(n)!, t * 32, 4, px); const at = pictureTile(k, t) * 64; if (px.every((p, i) => shown.tiles[at + i] === p)) tiles++; }
   });
   check(tiles === 3 * SLOT_TILES, `the slots' files are BG1's tiles from ${PICTURE_FIRST_TILE.toString(16)} on (${tiles} of ${3 * SLOT_TILES} tiles)`);
-  check(shown!.logo, 'the OBJ are on the main screen');
-  // the screen: the clean game's logo where it has a pixel, the picture everywhere else
-  const want = expected(pic, files), back = clean.frame[0];
-  let logoPx = 0, logoBad = 0;
-  const rest = r.frame.slice(), restWant = want.slice();
-  for (let i = 0; i < W * H; i++) if (clean.frame[i] !== back) { logoPx++; if (r.frame[i] !== clean.frame[i]) logoBad++; rest[i] = rest[0]; restWant[i] = restWant[0]; }
-  check(logoPx > 100 && logoBad === 0, `the clean game's logo still shows, over the picture (${logoPx} pixels, ${logoBad} other)`);
-  const wrong = wrongPixels(rest, restWant);
-  check(wrong === 0, `every other pixel of the screen is the picture's: tile, flip and palette (${wrong} wrong)`);
+  const want = expected(pic, files), wrong = wrongPixels(r.frame, want);
+  check(!r.objs && wrong === 0, `every pixel of the screen is the picture's – tile, flip and palette –, the game's OBJ are not drawn (${wrong} wrong)`);
   // the time, the sound, the way on
-  check(r.time === clean.time && r.time > 0x40 && same(r.bright, clean.bright), `the time and the brightness of every frame are as before: ${r.time} frames (first shown in frame ${r.first}, the clean game's in ${clean.first})`);
-  check(r.sound === clean.sound && r.sound !== '' && r.ports === clean.ports, `the sound is as before: asked for ${r.sound}, the driver's ports the same every frame`);
+  check(r.time === without.time && r.first === without.first && same(r.bright, without.bright), `the time and the brightness of every frame are as before: ${r.time} frames`);
+  check(r.sound === without.sound && r.sound !== '' && r.ports === without.ports, `the sound is as before: asked for ${r.sound}, the driver's ports the same every frame`);
   check(r.torn === 0, 'while the screen fades out and the title screen loads, no lit frame shows another picture');
-  const a = clean.title, b = r.title;
-  check(same(a.vram, b.vram) && same(a.cgram, b.cgram) && same(a.ppuRegs, b.ppuRegs) && same(a.wram, b.wram) && same(a.oam, b.oam), 'the title screen after it: VRAM, CGRAM, the PPU\'s registers, RAM and OAM as without a picture');
-  // the editor's own look at the screen
-  const emu2 = new LevelEmulator(rom), pr = reachScreens(emu2).find((x) => x.id === 'presents');
-  const logo = pr ? learnPresents(emu2, pr) : null;
-  check(!!pr && samePictureShown(pr.state, pic) && logo?.objs.length === 4 && logo.time === null, 'reached as a screen of the pre-game with the picture; the logo\'s tiles are found as before, the time is no byte of the game\'s now');
-
-  // without the logo: no OBJ, the whole screen the picture's
-  const none = { ...pic, logo: false };
-  writePicture(emu, none);
-  const r2 = run(rom);
-  check(samePicture(presentsPicture(rom), none) && shownPicture(r2.state)?.logo === false && wrongPixels(r2.frame, want) === 0, 'written without the logo: no OBJ on the main screen, every pixel the picture\'s');
-  check(listPatches(rom).filter((p) => p.kind === 'presentspic').length === 1 && rats(rom) === blocks1, 'written again: the same patch, no block more in the ROM');
+  check(sameMachine(without.title, r.title), 'the title screen after it: VRAM, CGRAM, the PPU\'s registers, RAM and OAM as without the picture\'s patch');
 
   // written again with another tilemap: the bytes in place, the tilemap's block replaced
-  const n1 = rats(rom), other = { ...pic, tilemap: pic.tilemap.map((v) => v ^ PIC.flipX), slots: pic.slots.map((n, k) => (k === 1 ? pic.slots[0] : n)) };
-  writePicture(emu, other);
-  check(rats(rom) === n1 && samePicture(presentsPicture(rom), other) && pictureFit(emu).ok, 'another tilemap and a file in two slots: read back, no block more in the ROM');
-  const r3 = run(rom), sh3 = shownPicture(r3.state)!;
+  const other = { ...pic, tilemap: pic.tilemap.map((v) => v ^ PIC.flipX), slots: pic.slots.map((n, k) => (k === 1 ? pic.slots[0] : n)) };
+  writePicture(rom, other);
+  check(rats(rom) === blocks1 && samePicture(presentsPicture(rom), other) && listPatches(rom).filter((p) => p.kind === 'presentspic').length === 1, 'another tilemap and a file in two slots: read back, the same patch, no block more in the ROM');
+  const r3 = run(rom), sh3 = shownPicture(r3.state);
   check(same(sh3.tilemap, other.tilemap) && same(sh3.tiles.subarray(pictureTile(1, 0) * 64, pictureTile(2, 0) * 64), sh3.tiles.subarray(pictureTile(0, 0) * 64, pictureTile(1, 0) * 64)), 'emulated: the game shows it');
 
   // what can't be written
   const at = rom.data.slice(), no: string[] = [];
   for (const p of [{ ...pic, slots: pic.slots.map((n, k) => (k === 2 ? 0x14 : n)) }, { ...pic, slots: pic.slots.slice(1) }, { ...pic, tilemap: pic.tilemap.subarray(1) }, { ...pic, slots: pic.slots.map((n, k) => (k === 2 ? 0x90 : n)) }]) {
-    try { writePicture(emu, p); no.push(''); } catch (e) { no.push(String(e)); }
+    try { writePicture(rom, p); no.push(''); } catch (e) { no.push(String(e)); }
   }
   check(no.every((e) => e) && same(rom.data, at) && fitsPictureSlot(rom, 0x80) && !fitsPictureSlot(rom, 0x14) && !fitsPictureSlot(rom, 0x90),
     `one of the game's 3bpp files, a file that isn't there, slots or a tilemap of another size: not written (${no[0]})`);
 
-  // removed: the ROM as before the first picture
-  removePicture(rom);
-  // (the patch registry's block is written anew with every patch applied or removed: the same bytes at another place)
-  check(presentsPicture(rom) === null && picturePatch(rom) === null && same(rom.data.subarray(0, 0x80000), before.subarray(0, 0x80000)) && payloads(rom) === blocks && rom.data.length === before.length,
-    'removed: no picture, the game\'s code and the blocks in free space as before the first one');
-  const r4 = run(rom);
-  check(same(r4.frame, clean.frame) && r4.first === clean.first, 'and the screen is the game\'s again');
+  // ---- reset to the game's logo ----
+  const first = presentsPicture(fresh()), logoFile = first.slots[0];
+  writePicture(rom, { ...other, fadeIn: 12, time: 100, fadeOut: 9 });
+  const n0 = rats(rom), res = resetPicture(rom), back = presentsPicture(rom);
+  check(!res.made && res.file === logoFile && same(back.slots, first.slots) && same(back.tilemap, first.tilemap) && same(back.palette, first.palette) && rats(rom) === n0,
+    'reset to the game\'s logo: the tilemap, the palette and the logo\'s file in the first slot as the ROM was opened – the file was there still, none made');
+  check(back.fadeIn === 12 && back.time === 100 && back.fadeOut === 9, 'the timing stays');
+  const res2 = resetPicture(rom, { timing: true }), r5 = run(rom);
+  check(!res2.made && samePicture(presentsPicture(rom), first) && same(r5.frames, opened.frames) && same(r5.bright, opened.bright) && sameMachine(opened.title, r5.title),
+    'reset with the timing: the picture as opened, and the game emulated shows the clean game\'s screen again, every frame');
+  // the logo's file drawn over: the reset makes a new one, the file drawn stays
+  const drawn = gfxBytes(rom, logoFile)!.data.map((v, i) => v ^ (i & 0xff));
+  importGfxFile(rom, logoFile, drawn);
+  const r6 = run(rom);
+  check(!same(r6.frames, opened.frames), 'the logo\'s graphics file drawn over: the screen shows it');
+  const res3 = resetPicture(rom), r7 = run(rom), now = presentsPicture(rom);
+  check(res3.made && res3.file !== logoFile && now.slots[0] === res3.file && same(gfxBytes(rom, logoFile)!.data, drawn) && same(gfxBytes(rom, res3.file)!.data, gamePicture(rom).file) && same(r7.frames, opened.frames),
+    `reset then: the logo's tiles in a new graphics file (${res3.file.toString(16)}), the one drawn left as it is; the screen is the clean game's again`);
+  const res4 = resetPicture(rom);
+  check(!res4.made && res4.file === res3.file, 'reset again: the same file, none made');
 }
-function samePictureShown(st: SnesState, pic: PresentsPicture): boolean {
-  const p = shownPicture(st);
-  return !!p && same(p.tilemap, pic.tilemap) && samePalette(p.palette, pic.palette) && p.logo === pic.logo;
+
+// ---- the hook's other use ----
+// The game runs its code at $0093EA again when a new file's intro level is set up: the patch does nothing there. A
+// new file played from the title screen into the intro level is the same machine as without the patch.
+{
+  const intro = (rom: Rom) => {
+    const emu = new LevelEmulator(rom), s = emu.snes, at = snesToPc(0x0093ea), ran: number[] = [];
+    drive(s, { from: emu.bootState() }, (d) => {
+      d.watch({ onRomRead: (o) => { if (o === at && s.romOffset(s.cpu.opPc) === o) ran.push(s.wram[RAM.gameMode]); } });
+      d.press((m) => m === GM.level, 4000, {});
+      for (let f = 0; f < 120; f++) d.frame();
+    });
+    return { s, ran };
+  };
+  const rom = fresh(), { pic } = testPicture(rom);
+  writePicture(rom, { ...pic, fadeIn: 9, fadeOut: 9 });
+  const a = intro(withoutRom), b = intro(rom);
+  check(a.ran.length > 0 && a.ran.every((m) => m !== GM.presentsLoad) && same(a.ran, b.ran) && b.s.wram[RAM.gameMode] === GM.level && sameMachine(a.s, b.s),
+    `a new file's intro level: the game runs the hook's code there too (game mode ${a.ran.map((m) => m.toString(16)).join(', ')}), the patch leaves it alone – the same machine as without it`);
+}
+
+// ---- when the screen comes ----
+// with a file in up to six slots the screen comes in the frame the game's comes in; with seven a frame later
+for (const n of [6, PICTURE_SLOTS]) {
+  const rom = fresh(), { pic } = testPicture(rom);
+  pic.slots = pic.slots.map((_, k) => (k < n ? pic.slots[0] : GFX_NONE));
+  writePicture(rom, pic);
+  const r = run(rom), late = n === PICTURE_SLOTS ? 1 : 0;
+  check(r.first === without.first && r.time === without.time + late && r.sound === without.sound && sameMachine(without.title, r.title),
+    `a file in ${n} slots: the screen ${late ? 'is black a frame longer before it shows' : 'comes in the game\'s frame'}, the title screen after it is the same machine (${r.time} frames in the game mode)`);
 }
 
 // ---- the timing ----
-const LOAD = clean.time - GAME_TIME; // the frames the game stays on the screen after its count: its load of GFX32/33
-const sameMachine = (a: Snes, b: Snes) => same(a.vram, b.vram) && same(a.cgram, b.cgram) && same(a.ppuRegs, b.ppuRegs) && same(a.wram, b.wram) && same(a.oam, b.oam);
+const LOAD = without.time - GAME_TIME; // the frames the game stays on the screen after its count: its load of GFX32/33
 // the game's own fade to black, as the clean game shows it after the screen
-const gameFade = clean.bright.slice(clean.bright.findIndex((b) => b < 15));
+const gameFade = without.bright.slice(without.bright.findIndex((b) => b < 15));
 {
-  const rom = fresh(), emu = new LevelEmulator(rom), { pic } = testPicture(rom);
-  check(gameWrites(emu).time === GAME_TIME && clean.bright.slice(0, clean.time).every((b) => b === 15) && gameFade.length > 15 && gameFade[gameFade.length - 1] === 0,
-    `the clean game counts ${GAME_TIME} frames at full brightness, stays ${LOAD} more, and fades out in ${gameFade.length} frames`);
-  writePicture(emu, pic);
+  const rom = fresh(), { pic } = testPicture(rom);
+  check(without.bright.slice(0, without.time).every((b) => b === 15) && gameFade.length > 15 && gameFade[gameFade.length - 1] === 0,
+    `the game counts ${GAME_TIME} frames at full brightness, stays ${LOAD} more, and fades out in ${gameFade.length} frames`);
+  writePicture(rom, pic);
   const timed = run(rom);
   for (const [fadeIn, time, fadeOut] of [[10, 64, 0], [0, 30, 20], [30, 5, 7], [3, 2, 40], [0, 700, 0], [0, 255, 0], [MAX_FADE, 1, MAX_FADE], [1, 300, 1], [MAX_FADE, MAX_TIME, MAX_FADE]]) {
     const p = { ...pic, fadeIn, time, fadeOut };
-    writePicture(emu, p);
+    writePicture(rom, p);
     const r = run(rom), what = `fade in ${fadeIn}, time ${time}, fade out ${fadeOut}`;
     // the brightness, frame by frame: the fade in from black, full for the time and the game's load, the fade out down to 1
     // and the game's step to black – or the game's own fade. (After the load the game's next frame follows at once:
@@ -237,7 +305,7 @@ const gameFade = clean.bright.slice(clean.bright.findIndex((b) => b < 15));
     check(samePicture(presentsPicture(rom), p) && same(r.bright.slice(0, want.length), want) && r.bright.slice(want.length).every((b) => b === 0),
       `${what}: the screen's brightness is the fades', frame by frame (${r.bright.length} frames, ${r.bright.findIndex((b, i) => b !== (want[i] ?? 0))} the first other)`);
     check(r.time === lasts && r.first === timed.first, `${what}: the game mode lasts ${r.time} frames – the fade in, the time, the game's ${LOAD} and the fade out`);
-    check(sameMachine(clean.title, r.title) && r.sound === clean.sound && r.torn === 0 && samePictureShown(r.state, p), `${what}: the picture shows, the sound is asked for, the title screen after it is the same machine`);
+    check(sameMachine(without.title, r.title) && r.sound === without.sound && r.torn === 0 && samePictureShown(r.state, p), `${what}: the picture shows, the sound is asked for, the title screen after it is the same machine`);
   }
   // the editor's own way to the title screen takes the longest screen too, and its look at the screen is the lit one
   {
@@ -250,68 +318,30 @@ const gameFade = clean.bright.slice(clean.bright.findIndex((b) => b < 15));
   // what is no timing
   const at = rom.data.slice(), no: string[] = [];
   for (const p of [{ ...pic, fadeIn: MAX_FADE + 1 }, { ...pic, fadeOut: -1 }, { ...pic, time: 0 }, { ...pic, time: MAX_TIME + 1 }, { ...pic, time: 1.5 }]) {
-    try { writePicture(emu, p); no.push(''); } catch (e) { no.push(String(e)); }
+    try { writePicture(rom, p); no.push(''); } catch (e) { no.push(String(e)); }
   }
   check(no.every((e) => e) && same(rom.data, at), `a fade of more than ${MAX_FADE} frames, a time of none or of more than ${MAX_TIME}: not written (${no[2]})`);
-  removePicture(rom);
-  check(same(rom.data.subarray(0, 0x80000), base.subarray(0, 0x80000)) && same(run(rom).bright, clean.bright), 'removed: the game\'s code is its own, the screen\'s brightness the game\'s');
-}
-// beside a patch that times or fades the screen itself (as the community's Intro Logo and fade patches do): the
-// picture is made without the timing, the time is the game's
-for (const [name, asm] of [
-  ['A count of its own', 'lorom\norg $00940F\n  JSL T\n  NOP\nfreecode\nT:\n  DEC $1DF5 : BEQ +\n  REP #$20 : LDA #$9419 : STA $01,s : SEP #$20\n+ RTL\n'],
-  ['A brightness of its own', 'lorom\norg $0093CA\n  JSL B\n  NOP\nfreecode\nB:\n  LDA #$0E : STA $0DAE\n  RTL\n'],
-]) {
-  const rom = fresh(), emu = new LevelEmulator(rom);
-  const other = applyPatch(rom, { name, main: 'a.asm', kind: 'patch', files: new Map([['a.asm', asm]]) });
-  const d = presentsDrawing(emu), fit = timingFit(emu), { pic } = testPicture(rom);
-  let err = '';
-  try { writePicture(emu, { ...pic, fadeIn: 20, time: 300, fadeOut: 20 }); } catch (e) { err = String(e); }
-  const r = run(rom), fit2 = timingFit(emu);
-  check(other.ok && d.timedBy.map((p) => p.name).join() === name && !fit.ok && fit.by.join() === name && pictureFit(emu).ok, `“${name}”, a patch's: named, the picture's patch would not time the screen (${fit.ok ? '' : fit.why})`);
-  check(!err && !pictureTiming(rom) && !fit2.ok && samePictureShown(r.state, pic) && r.time === clean.time && r.bright.slice(0, r.time).every((b) => b === r.bright[0]) && r.bright[0] >= 14,
-    `beside it the picture is made without the timing: it shows, the time (${r.time} frames) and the brightness are the game's and that patch's ${err}`);
-  const tick = snesToPc(0x00940f);
-  check(name !== 'A brightness of its own' || same(rom.data.subarray(tick, tick + 12), base.subarray(tick, tick + 12)), 'the game\'s count at $00940F is not hooked');
 }
 
-// beside a patch that rewrites the sound's code at $0093C0, as AddmusicK does: a picture is made, both work
+// ---- other patches ----
+// one that changes a hook of the picture's patch – the community's logo and fade patches of this screen, which the
+// picture replaces – is refused, as for any editor hook; nothing of the ROM is changed
+for (const [name, asm] of [
+  ['A screen of its own at $0093EA', 'lorom\norg $0093EA\n  JSL S\n  NOP #3\nfreecode\nS:\n  LDA #$01 : STA $0D9B : LDA #$20\n  RTL\n'],
+  ['A count of its own at $00940F', 'lorom\norg $00940F\n  JSL T\n  NOP\nfreecode\nT:\n  DEC $1DF5\n  RTL\n'],
+]) {
+  const rom = fresh(), at = rom.data.slice();
+  const r = applyPatch(rom, { name, main: 'a.asm', kind: 'patch', files: new Map([['a.asm', asm]]) });
+  check(!r.ok && r.errors.some((e) => /Nintendo Presents picture/.test(e)) && same(rom.data, at), `“${name}”, a patch's: refused, nothing changed (${r.errors.join(' ')})`);
+}
+// beside a patch that rewrites the sound's code at $0093C0, as AddmusicK does: both work
 {
-  const rom = fresh(), emu = new LevelEmulator(rom);
+  const rom = fresh();
   const snd = applyPatch(rom, { name: 'Sound at $0093C0', main: 'a.asm', kind: 'patch', files: new Map([['a.asm', 'lorom\norg $0093C0\n  JSL Snd\n  NOP\nfreecode\nSnd:\n  LDA #$01 : STA $1DFC\n  RTL\n']]) });
   const { pic } = testPicture(rom);
-  let err = '';
-  try { writePicture(emu, pic); } catch (e) { err = String(e); }
+  writePicture(rom, pic);
   const r = run(rom);
-  check(snd.ok && !err && samePictureShown(r.state, pic) && r.sound === clean.sound, `beside a patch of the sound's code at $0093C0: the picture shows, the sound is asked for ${err}`);
-}
-
-// a screen another patch draws (the logo's OBJ written by a patch's code, as the community's larger logos are): no picture
-{
-  const rom = fresh(), emu = new LevelEmulator(rom);
-  const logo = applyPatch(rom, { name: 'A logo of its own', main: 'a.asm', kind: 'patch', files: new Map([['a.asm', 'lorom\norg $0093A4\n  JSL Y\n  NOP\nfreecode\nY:\n  LDA #$50 : STA $0201,y\n  RTL\n']]) });
-  const { pic } = testPicture(rom), at = rom.data.slice(), d = presentsDrawing(emu), fit = pictureFit(emu);
-  let err = '';
-  try { writePicture(emu, pic); } catch (e) { err = String(e); }
-  check(logo.ok && d.setup && d.by.map((p) => p.name).join() === 'A logo of its own' && !fit.ok && fit.by.join() === 'A logo of its own' && !!err && same(rom.data, at) && picturePatch(rom) === null,
-    `a patch draws the logo: named, no picture made, nothing written (${err})`);
-}
-
-// a game that doesn't run its setup of the screen as far as the hook: no picture
-{
-  const rom = fresh(), emu = new LevelEmulator(rom);
-  rom.writeAt(snesToPc(0x0093e3), Uint8Array.from([0xa2, 0x10, 0xa0, 0x04, 0xa9, 0x01, 0x8d, 0x9b, 0x0d, 0xa9, 0x20, 0x80, 0x01])); // LDX #$10 : LDY #$04 : LDA #$01 : STA $0D9B : LDA #$20 : BRA $0093F1
-  const { pic } = testPicture(rom), at = rom.data.slice(), fit = pictureFit(emu);
-  let err = '';
-  try { writePicture(emu, pic); } catch (e) { err = String(e); }
-  check(run(rom).time === clean.time && !fit.ok && fit.by.length === 0 && !!err && same(rom.data, at), `the game's setup goes another way than through the hook: no picture made (${err})`);
-}
-// the hook's place is not the game's code: no picture
-{
-  const rom = fresh(), emu = new LevelEmulator(rom);
-  rom.writeAt(snesToPc(0x0093ea), Uint8Array.from([0xa9, 0x01, 0x8d, 0x9b, 0x0d, 0xa9, 0x00])); // … LDA #$00: no colour math
-  const fit = pictureFit(emu);
-  check(!fit.ok && /\$0093EA/.test(fit.why), `the code at the hook is not the game's own: no picture made (${fit.ok ? '' : fit.why})`);
+  check(snd.ok && samePictureShown(r.state, pic) && r.sound === without.sound, `beside a patch of the sound's code at $0093C0: the picture shows, the sound is asked for ${snd.errors.join(' ')}`);
 }
 
 if (bad) { console.log(`${bad} FAILED`); process.exit(1); }
