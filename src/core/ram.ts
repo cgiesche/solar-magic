@@ -36,6 +36,11 @@ export const RAM = {
   introLevel: 0x0109, // level the game starts with instead of the overworld (0 = none)
   padHeld: 0x15, // the joypad's B, Y, Select, Start and directions as the game has them held
   titleMoveIndex: 0x1df4, titleMoveTimer: 0x1df5, // title screen movement: the game's place in its table, the frames left of the pair played
+  // Nintendo Presents: the game counts its time down in $1DF5 (the title screen movement's timer later). The editor's
+  // picture patch counts there instead (presentspicture.ts): the frames of the fade or of
+  // the time (16 bit, $1DF4–$1DF5) and which of them ($1DF6: 0 fading in, 1 the time, 2 fading out). The game uses
+  // none of the three before its title screen loads, which writes them anew; the patch leaves them at 0 as the game does.
+  presentsTimer: 0x1df5, presentsFrames: 0x1df4, presentsPhase: 0x1df6,
 
   // camera: layer 1 position (16-bit) and its copy for the next frame, layer 3 position
   layer1X: 0x1a, layer1Y: 0x1c,
@@ -103,11 +108,16 @@ export const RAM = {
   midwayScreen: 0x13cd, // the level's midway screen: its tape sets the checkpoint unless it is 0
   entranceAction: 0x192a, // what Mario does when he enters (pipe, door, …)
   levelMusic: 0x0dda, // song of the level; the game doesn't restart it when the next level has the same
+  sfxRequest: 0x1dfc, // a sound effect the game asks the sound driver to play (one of its ports: Nintendo Presents' coin)
+  // The sound driver's ports in RAM, sent every frame and cleared: $1DF9, $1DFA and $1DFC take a sound effect's number
+  // ($1DFB between them the song's – musicRequest). sfxPorts + 1, + 2 and + 4 are the three (SOUND_PORTS).
+  sfxPorts: 0x1df8,
   musicRequest: 0x1dfb, // a song the game asks the sound driver to play (0: none; MUSIC_FADE fades the song out)
   amkSong: 0x1b000, // AddmusicK's current song ($7FB000, its !FreeRAM)
   stripeEnd: 0x1837b, stripes: 0x1837d, // the stripe buffer the game uploads to VRAM ($7F837D), its used length (16 bit)
   screenExitLo: 0x19b8, screenExitHi: 0x19d8, // per screen
   useSecondaryExit: 0x1b93,
+  irqNmiCommand: 0x0d9b, // what the game's NMI and IRQ do in a frame (1: no status bar's IRQ; bit 7: a mode 7 boss)
   backdrop: 0x0701, // 16-bit color
   palettes: 0x0701, palettesEnd: 0x0b05, // the back area color, the palette, their copies the game fades
   map16Pointers: 0x0fbe, // 16-bit per FG Map16 tile: bank $0D address of its 8x8 tiles

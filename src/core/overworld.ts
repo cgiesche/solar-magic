@@ -10,6 +10,8 @@ import { decodeTile } from './gfx.ts';
 import { TileCache, blit8, charBase } from './render.ts';
 import { assemble } from './asar.ts';
 import { missingPatch } from './patches.ts';
+import { bootFrames, pictureBootRanges, picturePlaces } from './presentspicture.ts';
+import { keptGfxSkipMask } from './gfxpages.ts';
 import { lz2Compress, lz2Decompress } from './lz2.ts';
 import { owExanimDataRanges, type RomRead } from './exanim.ts';
 import { hasOwnContent } from './level.ts';
@@ -935,13 +937,33 @@ export class OverworldEmulator {
     this.after = null;
     if (!this.titleState) {
       // (an outer recorder gets these reads with the load's, which start from them)
-      const outer = s.romReads, reads = new RomReads(this.rom);
+      // Not Nintendo Presents' picture and attributes, which the game reads on the way: nothing of them is left in
+      // the machine on the title screen (presentspicture.ts pictureBootRanges) – and not what the picture's patch's
+      // own code reads of the graphics files to upload its slots' (as LevelEmulator.boot: the reads made while the
+      // CPU is in that code are left out of the graphics file data's, which count as ever where another reads them).
+      const outer = s.romReads, outerMask = s.romSkipMask, outerMasked = s.romMasked, reads = new RomReads(this.rom), skipped: number[] = [];
+      for (const [a, b] of pictureBootRanges(this.rom)) for (let o = a; o < b; o++) skipped.push(o);
+      for (const o of skipped) s.romSkip.add(o);
+      const code = unrecorded(this.rom, () => picturePlaces(this.rom)?.code ?? null);
+      // (inside a recording with a mask of its own that one's applies: the graphics file data is left out there)
+      const files = code && !outerMask ? unrecorded(this.rom, () => keptGfxSkipMask(this.rom)) : null;
+      const masked = files ? new RomReads(this.rom) : null;
+      if (files) { s.romSkipMask = files; s.romMasked = masked; }
+      s.romMaskedApart = code;
       s.romReads = reads;
       try {
         s.reset();
         let f = 0;
-        while (s.wram[RAM.gameMode] !== GM.title && f++ < 2000) s.runFrame();
-      } finally { s.romReads = outer; }
+        const max = bootFrames(this.rom);
+        while (s.wram[RAM.gameMode] !== GM.title && f++ < max) s.runFrame();
+      } finally {
+        s.romReads = outer;
+        s.romSkipMask = outerMask;
+        s.romMasked = outerMasked;
+        s.romMaskedApart = null;
+        for (const o of skipped) s.romSkip.delete(o);
+      }
+      if (masked) reads.add(masked);
       this.titleState = s.saveState();
       this.title = { reads, rom: this.rom.data.slice() };
     } else s.loadState(this.titleState);

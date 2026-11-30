@@ -1,64 +1,102 @@
-// Nintendo Presents' fields (presents.ts): the logo's OBJ with the ROM bytes the game reads their positions, tiles
-// and properties from, the time, the colours and the graphics file – found by emulation (the clean game's addresses,
-// here only to check); a field written and shown by the game; a logo the game computes has no fields.
+// Nintendo Presents, the game's own (presents.ts): the clean game's logo taken over as a picture – learned by
+// emulating it: what its OBJ show becomes a graphics file, a tilemap and a palette that show the same screen, pixel
+// for pixel, and the time is the frames the game counts; a logo elsewhere, off the tiles' grid, is taken over as
+// well (the clean game's addresses here only to make one); and the screen played for its time.
 import { Rom, snesToPc } from '../src/core/rom.ts';
+import { Snes } from '../src/core/snes.ts';
+import { PPU } from '../src/core/ppu.ts';
 import { LevelEmulator } from '../src/core/levelemu.ts';
+import { GM, RAM } from '../src/core/ram.ts';
+import { decodeTile, snesColorToRGBA } from '../src/core/gfx.ts';
 import { reachScreens, gameScreens } from '../src/core/pregame.ts';
-import { learnPresents, presentsLogo, writePresentsValue, sharedFields } from '../src/core/presents.ts';
-import { editorImage } from './fixture.ts';
+import { gamePictureOf, PresentsPlay } from '../src/core/presents.ts';
+import { PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, SLOT_TILES, type GamePicture } from '../src/core/presentspicture.ts';
+import { changePicture } from '../src/core/presentsedit.ts';
+import { editorImage, cleanImage } from './fixture.ts';
 
 let bad = 0;
 const check = (ok: boolean, what: string) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) bad++; };
-const base = await editorImage();
-const fresh = () => new Rom(base.slice());
+const base = await editorImage(), clean = new Rom(cleanImage()).data;
 const same = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((x, i) => x === b[i]);
-const hex = (n: number) => n.toString(16);
+const W = 256, H = 224;
+
+// the game's screen: its frame in the middle of Nintendo Presents
+function screenOf(game: Uint8Array): Uint32Array {
+  const s = new Snes(game), ppu = new PPU(s);
+  s.ppu = ppu;
+  s.powerOn();
+  let shown = 0;
+  for (let f = 0; f < 900 && shown < 32; f++) { s.runFrame(); if (s.wram[RAM.gameMode] === GM.presents) shown++; }
+  return ppu.frame.slice();
+}
+// a picture's screen, drawn from its file, tilemap and palette; the pixels that are not `frame`'s
+function wrong(g: GamePicture, frame: Uint32Array): number {
+  const px = new Uint8Array(64);
+  let n = 0;
+  for (let c = 0; c < PICTURE_COLS * PICTURE_ROWS; c++) {
+    const e = g.tilemap[c], pal = (e & PIC.palette) >> PIC.paletteShift, x0 = (c % PICTURE_COLS) * 8, y0 = Math.floor(c / PICTURE_COLS) * 8;
+    decodeTile(g.file, ((e & PIC.tile) - PICTURE_FIRST_TILE) * 32, 4, px);
+    for (let k = 0; k < 64; k++) if (frame[(y0 + (k >> 3)) * W + x0 + (k & 7)] !== snesColorToRGBA(g.palette[px[k] ? pal * 16 + px[k] : 0])) n++;
+  }
+  return n;
+}
+const logoCells = (g: GamePicture) => [...g.tilemap].flatMap((e, i) => ((e & PIC.tile) !== PICTURE_FIRST_TILE ? [i] : []));
 
 {
-  const rom = fresh(), emu = new LevelEmulator(rom), screens = reachScreens(emu), pr = screens.find((s) => s.id === 'presents')!;
-  const t0 = Date.now(), logo = learnPresents(emu, pr), ms = Date.now() - t0;
-  check(logo.objs.length === 4 && logo.objs.every((o) => o.big), `the logo's four OBJ, 16x16 (${ms} ms)`);
-  check(same(logo.objs.map((o) => o.x.value), [0x60, 0x70, 0x80, 0x90]) && same(logo.objs.map((o) => o.x.at), [0, 1, 2, 3].map((i) => snesToPc(0x009389) + i)), 'their X positions, read from $009389');
-  check(same(logo.objs.map((o) => o.tile.value), [2, 4, 6, 8]) && same(logo.objs.map((o) => o.tile.at), [0, 1, 2, 3].map((i) => snesToPc(0x00938d) + i)), 'their tiles, read from $00938D');
-  check(logo.objs.every((o) => o.y.value === 0x70 && o.y.at === snesToPc(0x0093a5)), 'their Y position, one byte at $0093A5');
-  check(logo.objs.every((o) => o.props.value === 0x30 && o.props.at === snesToPc(0x0093b0)), 'their properties, one byte at $0093B0');
-  check(sharedFields(logo.objs, (o) => o.y).length === 1 && sharedFields(logo.objs, (o) => o.x).length === 4 && same(sharedFields(logo.objs, (o) => o.y)[0].objs, [1, 2, 3, 4]), 'Y is one field of all four, X one of each');
-  check(logo.time?.value === 0x40 && logo.time.at === snesToPc(0x0093c6), `the time: $40 frames, read from $0093C6 (${logo.time ? `${hex(logo.time.value)} at pc ${hex(logo.time.at)}` : 'none'})`);
-  console.log(`  (colours: ${logo.colours.map((c) => `${hex(c.index)}=${hex(c.value)}@${c.at < 0 ? '-' : hex(c.at)}`).join(' ')})`);
-  // (the ROM map's colours at $00B280 are palette 8's colours 2–7; the logo's pixels use colour 1 only – the white the
-  // game's palette load gives colour 1 of every palette, an operand in its code)
-  const c0 = logo.colours[0];
-  check(logo.colours.length === 1 && c0.index === 0x81 && c0.value === 0x7fff && c0.at >= 0 && c0.shared >= 7 && (rom.data[c0.at] | (rom.data[c0.at + 1] << 8)) === 0x7fff,
-    `the logo's one colour: CGRAM $81, the white ${c0?.shared} other entries are loaded from too`);
-  check(logo.gfx?.file === 0 && logo.gfx.tile === 2, `its graphics file: GFX00, the first OBJ at its tile 2 (${logo.gfx ? `${hex(logo.gfx.file)}, tile ${hex(logo.gfx.tile)}` : 'none'})`);
-  check(emu.snes.hook === null && !emu.snes.taintOn && same(rom.data, base), 'the emulator left without a hook or source tracking, the ROM as it was');
-
-  // fields written: the game shows them
-  writePresentsValue(rom, logo.objs[0].x, 0x20);
-  writePresentsValue(rom, logo.time!, 0x18);
-  writePresentsValue(rom, logo.colours[0], 0x7c1f, 2);
-  const again = gameScreens(emu), pr2 = again.find((s) => s.id === 'presents')!, logo2 = presentsLogo(emu, pr2);
-  check(logo2.objs[0].x.value === 0x20 && (pr2.state.oam as Uint8Array)[logo.objs[0].index * 4] === 0x20, 'X written: the first OBJ is there');
-  check(logo2.time?.value === 0x18 && logo2.time.at === logo.time!.at && pr2.path!.pad.length <= pr.path!.pad.length, 'the time written: learned again as written');
-  check(logo2.colours[0].value === 0x7c1f && logo2.colours[0].at === logo.colours[0].at, 'a colour written: the logo shows it');
-  check(presentsLogo(emu, pr2) === logo2, 'kept: asked again, the same');
-  let no = '';
-  try { writePresentsValue(rom, { value: 1, at: -1 }, 2); } catch (e) { no = String(e); }
-  check(!!no, 'a value the game computes is not written');
+  const t0 = Date.now(), g = gamePictureOf(clean), ms = Date.now() - t0, frame = screenOf(clean), cells = logoCells(g);
+  check(frame.length === W * H && new Set(frame).size > 1 && wrong(g, frame) === 0, `the clean game's logo taken over: the picture's screen is the game's, pixel for pixel (${ms} ms)`);
+  check(g.time === 0x40, `the time: the ${g.time} frames the game counts`);
+  check(cells.length > 8 && cells.every((i) => Math.floor(i / PICTURE_COLS) >= 14 && Math.floor(i / PICTURE_COLS) <= 15 && i % PICTURE_COLS >= 12 && i % PICTURE_COLS <= 19),
+    `the logo's ${cells.length} tiles lie where the game's four OBJ of 16×16 do: columns 12–19, rows 14–15`);
+  check(cells.every((i) => (g.tilemap[i] & PIC.tile) - PICTURE_FIRST_TILE === 1 + (Math.floor(i / PICTURE_COLS) - 14) * 16 + (i % PICTURE_COLS) - 12) && g.file.subarray(0, 32).every((v) => v === 0),
+    'in the file they lie as on the screen, beside the empty first tile: the file shows the logo');
+  check(g.palette[0] === 0 && cells.every((i) => (g.tilemap[i] & PIC.palette) === (g.tilemap[cells[0]] & PIC.palette)) && g.palette.some((c, i) => i > 0 && c === 0x7fff),
+    'the palette is the sprite palettes as the screen has them, the back area colour black');
+  const again = gamePictureOf(clean);
+  check(same(again.file, g.file) && same(again.tilemap, g.tilemap) && same(again.palette, g.palette) && again.time === g.time, 'learned again: the same');
 }
 
-// a logo whose X positions the game computes (the table's read replaced: TXA : ASL ×4 → 0, $10, $20, $30): shown,
-// no X fields; the other fields stay
+// a logo elsewhere: its first OBJ further left, all of them 3 pixels lower (off the tiles' grid) – taken over as it shows
 {
-  const rom = fresh(), d = rom.data, pat = [0xbd, 0x89, 0x93]; // LDA $9389,X
-  let at = -1;
-  for (let o = snesToPc(0x009390); o < snesToPc(0x0093c0) && at < 0; o++) if (pat.every((b, i) => d[o + i] === b)) at = o;
-  rom.writeAt(at, Uint8Array.from([0x8a, 0x0a, 0x0a])); // TXA : ASL : ASL (0, 4, 8, 12)
-  const emu = new LevelEmulator(rom), pr = reachScreens(emu).find((s) => s.id === 'presents');
-  const logo = pr ? learnPresents(emu, pr) : null;
-  check(at >= 0 && !!logo && logo.objs.length === 4 && same(logo.objs.map((o) => o.x.value), [0, 4, 8, 12]) && logo.objs.every((o) => o.x.at < 0 && o.tile.at >= 0),
-    `positions the game computes: shown, no fields (${logo?.objs.map((o) => o.x.value).join(', ')})`);
+  const rom = new Rom(clean.slice());
+  rom.writeAt(snesToPc(0x009389), Uint8Array.from([0x23]));
+  rom.writeAt(snesToPc(0x0093a5), Uint8Array.from([0x73]));
+  const g = gamePictureOf(rom.data), frame = screenOf(rom.data), cells = logoCells(g), tiles = cells.map((i) => (g.tilemap[i] & PIC.tile) - PICTURE_FIRST_TILE);
+  check(wrong(g, frame) === 0 && !same(frame, screenOf(clean)) && cells.some((i) => Math.floor(i / PICTURE_COLS) === 16), `a logo moved off the grid: the picture's screen is that game's, pixel for pixel (${cells.length} tiles, down to row 16)`);
+  check(new Set(tiles).size === tiles.length && tiles.every((t) => t >= 1 && t < SLOT_TILES), 'wider than the file\'s sheet: its tiles one after the other, each its own');
 }
 
-if (bad) { console.log(`${bad} FAILED`); process.exit(1); }
+// the screen played: every frame from power-on, as many in the game mode as the game shows it
+{
+  const rom = new Rom(base.slice()), emu = new LevelEmulator(rom), pr = reachScreens(emu).find((s) => s.id === 'presents')!;
+  const play = new PresentsPlay(emu, pr), at = rom.data.slice();
+  let lit = 0;
+  // (the brightest pixel of every frame once the game has left the screen's game mode: the fade to black)
+  const brightest = (f: Uint32Array) => f.reduce((m, c) => Math.max(m, c & 0xff), 0);
+  const fade: number[] = [];
+  while (play.frame()) { if (play.ppu.frame.some((c) => (c & 0xffffff) === 0xffffff)) lit++; if (play.fading) fade.push(brightest(play.ppu.frame)); }
+  check(play.ended && play.shown > 0x40 && play.frames > play.shown && lit >= 0x40 && !play.frame(), `played: ${play.frames} frames, ${play.shown} on the screen, the logo white in ${lit}`);
+  // (#574) the play goes on after the game mode until the screen is black: the game's fade, a step every two frames
+  const falls = (f: number[]) => f.every((v, i) => !i || v <= f[i - 1]);
+  // (#583: the display at brightness 0 is black – every pixel 0 –, each frame before it has light left)
+  const DARK = 0;
+  check(play.fading === fade.length && fade.length >= 28 && fade[0] > 200 && fade[fade.length - 1] <= DARK && fade.slice(0, -1).every((v) => v > DARK) && falls(fade) && new Set(fade).size >= 15
+    && play.frames >= play.shown + play.fading,
+    `it goes on after the screen's game mode until the screen is black: ${play.fading} frames of the game's fade, ${new Set(fade).size} steps of brightness, the last frame the display at brightness 0`);
+  check(same(rom.data, at), 'the play left the ROM as it was');
+  // the time is the play's: shorter by what was taken off
+  changePicture(rom, (p) => { p.time = 0x18; });
+  const pr2 = gameScreens(emu).find((s) => s.id === 'presents')!, after = new PresentsPlay(emu, pr2);
+  while (after.frame());
+  check(play.shown - after.shown === 0x40 - 0x18, `the time written: the play is ${play.shown - after.shown} frames shorter`);
+  // with a fade out of the picture's: its frames are the game mode's, its last steps the next one's – played to black too
+  changePicture(rom, (p) => { p.fadeOut = 20; });
+  const pr3 = gameScreens(emu).find((s) => s.id === 'presents')!, faded = new PresentsPlay(emu, pr3), fade2: number[] = [];
+  let last = 0;
+  while (faded.frame()) { last = brightest(faded.ppu.frame); if (faded.fading) fade2.push(last); }
+  check(faded.shown - after.shown === 19 && faded.fading > 0 && faded.fading < play.fading && last <= DARK && fade2.slice(0, -1).every((v) => v > DARK) && falls(fade2),
+    `a fade out of 20 frames: ${faded.shown - after.shown} frames more in the screen's game mode (the game leaves it in the fade's last), then ${faded.fading} until it is black`);
+}
+
+if (bad) { console.error(`${bad} failed`); process.exit(1); }
 console.log('all ok');

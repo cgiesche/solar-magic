@@ -60,24 +60,36 @@ const reached = (d: Drive, id: GameScreenId): ReachedScreen => ({ id, state: d.s
 // the screen's brightness (the PPU's INIDISP as the game set it): 0 dark or blanked … 15
 const brightness = (s: Snes) => (s.ppuRegs[0x00] & 0x80 ? 0 : s.ppuRegs[0x00] & 0x0f);
 
-// The screens the game gets into, in the game's order. The emulator's machine is left in the last state run (every
-// entry of the emulator starts from its own snapshot).
+// The screens the game gets into, in the game's order: Nintendo Presents, and those from the title screen on. The
+// emulator's machine is left in the last state run (every entry of the emulator starts from its own snapshot).
 export function reachScreens(emu: LevelEmulator): ReachedScreen[] {
-  const s = emu.snes, w = s.wram, out = new Map<GameScreenId, ReachedScreen>();
-  // every drive of this: nothing watching
-  const from = <T>(start: DriveStart, fn: (d: Drive) => T): T => drive(s, start, (d) => { d.watch(null); return fn(d); });
-  // Nintendo Presents: from power-on, the brightest frame the game shows before its title screen loads
-  from({ from: null }, (d) => {
+  const first = reachPresents(emu);
+  return [...(first ? [first] : []), ...reachAfterBoot(emu)];
+}
+
+// Nintendo Presents: from power-on, the brightest frame the game shows before its title screen loads (null: none).
+// Nothing of it starts from the boot.
+export function reachPresents(emu: LevelEmulator): ReachedScreen | null {
+  const s = emu.snes;
+  return drive(s, { from: null }, (d) => {
+    d.watch(null);
     let best = 0, at: ReachedScreen | null = null;
     for (let f = 0; f < PRESENTS_FRAMES && d.mode <= GM.presents; f++) {
       d.frame();
       if (d.mode <= GM.presents && brightness(s) > best) { best = brightness(s); at = reached(d, 'presents'); }
     }
-    if (at) out.set('presents', at);
+    return at;
   });
+}
+
+// The screens from the title screen on: each starts from the boot.
+export function reachAfterBoot(emu: LevelEmulator): ReachedScreen[] {
+  const s = emu.snes, w = s.wram, out = new Map<GameScreenId, ReachedScreen>();
+  // every drive of this: nothing watching
+  const from = <T>(start: DriveStart, fn: (d: Drive) => T): T => drive(s, start, (d) => { d.watch(null); return fn(d); });
   // the title screen: the boot
   let boot: SnesState;
-  try { boot = emu.bootState(); } catch { return [...out.values()]; }
+  try { boot = emu.bootState(); } catch { return []; }
   out.set('title', { id: 'title', state: boot, mode: GM.title, path: null });
   // the menus: a button on the title screen, then every choice of each menu found
   {
@@ -132,29 +144,37 @@ export function replayScreen(emu: LevelEmulator, screen: ReachedScreen, hook: Me
   if (screen.path) replay(emu.snes, screen.path, hook, o); else emu.snes.loadState(screen.state);
 }
 
-// The screens reached, kept per emulator while the ROM bytes the game read to get there are as they were. Which
-// screens are reached is a full picture: it doesn't show the title screen picture and is kept when that is painted.
-// Their machines show the title screen (a menu is drawn over the picture): they are those of the boot snapshot they
-// were reached from, which is booted again when the picture is painted.
-interface Reached { gen: number; reads: RomReads; from: BootSnapshot; screens: ReachedScreen[]; ids: GameScreenId[] }
+// The screens reached, kept per emulator while the ROM bytes the game read to get there are as they were – in two
+// parts, each with its own reads: Nintendo Presents, run from power-on, and the screens from the title screen on, which
+// start from the boot. So what only Nintendo Presents reads – its picture's attributes: the time, the fades, the
+// sound – runs that screen again and keeps the others (the boot leaves those reads out, presentspicture.ts
+// pictureBootRanges; tools/testpresentsboot.ts).
+// Which screens are reached is a full picture: it doesn't show the title screen picture and is kept when that is
+// painted. The machines of the screens after the boot show the title screen (a menu is drawn over the picture): they
+// are those of the boot snapshot they were reached from, which is booted again when the picture is painted.
+interface Part<T> { gen: number; reads: RomReads; result: T }
+interface Reached { first: Part<ReachedScreen | null>; rest: Part<ReachedScreen[]>; from: BootSnapshot; screens: ReachedScreen[]; ids: GameScreenId[] }
 const kept = new WeakMap<LevelEmulator, Reached>();
-function reach(emu: LevelEmulator): Reached {
-  const from = emu.bootSnapshot(), r = emu.record('full picture', () => reachScreens(emu));
-  const k = { gen: r.gen, reads: r.reads, from, screens: r.result, ids: r.result.map((s) => s.id) };
+// (`boot`: the screens after the boot are those of the boot snapshot there is now, too)
+function reach(emu: LevelEmulator, boot: boolean): Reached {
+  const had = kept.get(emu);
+  const first = had && holds(emu.rom, had.first) ? had.first : emu.record('full picture', () => reachPresents(emu), { base: null });
+  // (the snapshot is asked for only when the rest holds: a stale one is booted again there)
+  const rest = had && holds(emu.rom, had.rest) && (!boot || had.from === emu.bootSnapshot()) ? had.rest : emu.record('full picture', () => reachAfterBoot(emu));
+  if (had && first === had.first && rest === had.rest) return had;
+  const screens = [...(first.result ? [first.result] : []), ...rest.result];
+  const k = { first, rest, from: rest === had?.rest ? had.from : emu.bootSnapshot(), screens, ids: screens.map((s) => s.id) };
   kept.set(emu, k);
   return k;
 }
 export function gameScreens(emu: LevelEmulator): ReachedScreen[] {
-  const had = kept.get(emu);
-  // (the snapshot is asked for only when the rest holds: a stale one is booted again there)
-  return (had && holds(emu.rom, had) && had.from === emu.bootSnapshot() ? had : reach(emu)).screens;
+  return reach(emu, true).screens;
 }
 
 // Which screens the game reaches (gameScreens' ids): kept also when the title screen picture is painted, which
 // only their machines show.
 export function reachedScreenIds(emu: LevelEmulator): GameScreenId[] {
-  const had = kept.get(emu);
-  return (had && holds(emu.rom, had) ? had : reach(emu)).ids;
+  return reach(emu, false).ids;
 }
 
 export interface ScreenPicture {
@@ -162,7 +182,7 @@ export interface ScreenPicture {
   vram: Uint8Array;
   cgram: Uint8Array;
   charBase: number; // layer 3's graphics in VRAM (bytes)
-  l3Scroll: { x: number; y: number }; // layer 3's scroll as the game set it: the tilemap's pixel at the screen's top left
+  l3Scroll: { x: number; y: number }; // the tilemap's pixel at the screen's top left, by layer 3's scroll as the game set it (the screen's line y shows a BG's line `scroll + y + 1`: ppu.ts renderLine)
 }
 
 // A screen as the game draws it from the machine `state`, with `map` as the first screen of its layer 3 tilemap
@@ -182,5 +202,5 @@ export function screenPicture(emu: LevelEmulator, state: SnesState, map?: Uint16
     s.ppu = null;
     s.hook = hook;
   }
-  return { frame: ppu.frame.slice(), vram: s.vram.slice(), cgram: s.cgram.slice(), charBase: layer3CharBase(s.ppuRegs), l3Scroll: { x: ppu.hofs[2], y: ppu.vofs[2] } };
+  return { frame: ppu.frame.slice(), vram: s.vram.slice(), cgram: s.cgram.slice(), charBase: layer3CharBase(s.ppuRegs), l3Scroll: { x: ppu.hofs[2], y: (ppu.vofs[2] + 1) & 0x3ff } };
 }

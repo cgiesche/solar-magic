@@ -23,27 +23,11 @@ import { ColorSources } from '../../core/colorsources.ts';
 import { animLinks, colorAnimsAt } from './animtab.ts';
 import { BACK_AREA, BG_PALS, FG_PALS, SPR_PALS, tableOf, tableName, usesTable, type TableKind } from '../../core/sharedpal.ts';
 import type { GfxTarget } from './target.ts';
+import { cssOf, colourFields } from '../coloredit.ts';
+import { palFileBytes, palFileColours, gradient } from '../../core/palfile.ts';
 
 type Kind = TableKind | 'own' | 'none';
 interface Origin { kind: Kind; num: number }
-
-export function rgbOf(c: number): [number, number, number] {
-  return [c & 31, (c >> 5) & 31, (c >> 10) & 31];
-}
-export function cssOf(c: number): string {
-  const v = snesColorToRGBA(c);
-  return `rgb(${v & 255},${(v >> 8) & 255},${(v >> 16) & 255})`;
-}
-const to8 = (v: number) => (v << 3) | (v >> 2);
-export function htmlOf(c: number): string {
-  return '#' + rgbOf(c).map((v) => to8(v).toString(16).padStart(2, '0')).join('');
-}
-function parseHtml(s: string): number | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec(s.trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return ((n >> 19) & 31) | (((n >> 11) & 31) << 5) | (((n >> 3) & 31) << 10);
-}
 
 function originOf(addr: number): Origin {
   return addr < 0 ? { kind: 'none', num: 0 } : tableOf(addr);
@@ -391,30 +375,14 @@ export class PaletteTab implements WsPanel {
       );
       return;
     }
-    const [R, G, B] = rgbOf(c);
-    const vals = [R, G, B];
-    const htmlIn = h('input', { class: 'mono', value: htmlOf(c), size: 8, spellcheck: false, title: 'HTML color; rounded to the 15-bit SNES color' });
-    htmlIn.addEventListener('change', () => { const v = parseHtml(htmlIn.value); if (v === null) htmlIn.value = htmlOf(c); else this.setColor(v); });
-    const picker = h('input', { type: 'color', value: htmlOf(c) });
-    picker.addEventListener('input', () => { const v = parseHtml(picker.value); if (v !== null) this.setColor(v, `pal:${i}`); });
-    picker.addEventListener('change', () => { picker.blur(); this.buildDetail(); });
     const big = d.firstChild as HTMLElement;
-    const sliders = ['Red', 'Green', 'Blue'].map((l, k) => {
-      const inp = h('input', { type: 'range', min: 0, max: 31, value: String(vals[k]), class: `pt-slider pt-${'rgb'[k]}` });
-      const num = h('input', { type: 'number', min: 0, max: 31, value: String(vals[k]), class: 'pt-num' });
-      const cur = () => vals[0] | (vals[1] << 5) | (vals[2] << 10);
-      inp.addEventListener('input', () => {
-        vals[k] = Number(inp.value); num.value = inp.value;
-        big.style.background = cssOf(cur());
-        this.swatches[i].style.background = cssOf(cur());
-      });
-      inp.addEventListener('change', () => this.setColor(cur(), `pal:${i}`));
-      num.addEventListener('change', () => { vals[k] = Math.max(0, Math.min(31, Number(num.value) | 0)); this.setColor(cur()); });
-      return h('div', { class: 'prop' }, h('label', null, l), inp, num);
+    const fields = colourFields(c, {
+      set: (v, merge) => this.setColor(v, merge ? `pal:${i}` : null),
+      live: (v) => { big.style.background = cssOf(v); this.swatches[i].style.background = cssOf(v); },
+      picked: () => this.buildDetail(),
     });
     d.append(
-      ...sliders,
-      h('div', { class: 'prop' }, h('label', null, 'HTML color'), htmlIn, picker),
+      ...fields,
       h('div', { class: 'prop' }, h('label', null, 'SNES value'), h('span', { class: 'mono' }, `$${hex(c, 4)}`), h('span', { class: 'hint mono' }, `@ $${hex(this.src(i), 6)}`)),
       h('p', { class: 'hint' }, `Shift+click marks a range of the palette (for “Gradient”). A click into the ${this.t.previewName} selects the color there.`),
     );
@@ -484,32 +452,21 @@ export class PaletteTab implements WsPanel {
   private gradient(): void {
     const lo = Math.min(this.sel, this.selEnd), hi = Math.max(this.sel, this.selEnd);
     if (hi - lo < 2) { toast('First mark a range of at least 3 colors with Shift+click'); return; }
-    const a = rgbOf(this.color(lo)), b = rgbOf(this.color(hi));
-    const ch: [number, number][] = [];
-    for (let i = lo + 1; i < hi; i++) {
-      const t = (i - lo) / (hi - lo);
-      const v = a.map((x, k) => Math.round(x + (b[k] - x) * t));
-      ch.push([i, v[0] | (v[1] << 5) | (v[2] << 10)]);
-    }
+    const ch = gradient(this.color(lo), this.color(hi), hi - lo - 1).map((v, k): [number, number] => [lo + 1 + k, v]);
     void this.write(ch, 'Color gradient');
   }
 
   private async exportPal(): Promise<void> {
-    const out = new Uint8Array(768);
-    for (let i = 0; i < 256; i++) {
-      const v = snesColorToRGBA(this.color(i));
-      out[i * 3] = v & 255; out[i * 3 + 1] = (v >> 8) & 255; out[i * 3 + 2] = (v >> 16) & 255;
-    }
+    const out = palFileBytes((i) => this.color(i));
     const name = `${this.t.fileName}${this.special && this.fixed !== null ? '-special' : ''}.pal`;
     if (await downloadBytes(name, out)) toast(`${name} exported`);
   }
   private async importPal(): Promise<void> {
     const f = await pickFile('.pal');
     if (!f) return;
-    const d = new Uint8Array(await f.arrayBuffer());
-    if (d.length < 768) { toast('.pal file must have 768 bytes (256 RGB colors)', 'error'); return; }
-    const ch: [number, number][] = [];
-    for (let i = 0; i < 256; i++) ch.push([i, (d[i * 3] >> 3) | ((d[i * 3 + 1] >> 3) << 5) | ((d[i * 3 + 2] >> 3) << 10)]);
+    const colours = palFileColours(new Uint8Array(await f.arrayBuffer()));
+    if (!colours) { toast('.pal file must have 768 bytes (256 RGB colors)', 'error'); return; }
+    const ch = colours.map((v, i): [number, number] => [i, v]);
     const n = ch.filter(([i]) => this.src(i) >= 0).length;
     await this.write(ch, `${f.name} imported`);
     toast(`${n} colors applied${n < 256 ? ' (the game sets the rest; “Own palette” makes all editable)' : ''}`);

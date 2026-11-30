@@ -18,7 +18,7 @@ import { levelLayer3 } from '../core/layer3gfx.ts';
 import { submapGfxEntry } from '../core/patches.ts';
 import {
   owLayer3Grid, submapLt3Target, submapLayer3, saveSubmapLayer3, lt3UserText, owL3GameWrites, borderStamp, submapBorderFile,
-  ownBorderFile, takeBorder, resetBorder, OW_L3_COLS, OW_L3_ROWS,
+  ownBorderFile, takeBorder, resetBorder, owScreenCellsUp, OW_L3_COLS, OW_L3_ROWS,
 } from '../core/owlayer3.ts';
 import { layer3Picker } from './l3picker.ts';
 import { fillPixels, hidePickerPreview } from './pickerview.ts';
@@ -58,8 +58,14 @@ export class BorderView {
       h('span', { class: 'sep' }), this.fileLine, this.actions);
     this.surface = new BrushSurface(this.canvas, {
       cells: { w: OW_L3_COLS, h: OW_L3_ROWS },
-      cellAt: (px, py) => (this.r && px >= 0 && py >= 0 && px < W && py < H ? { x: Math.floor(px / 8), y: Math.floor(py / 8) } : null),
-      box: (q) => ({ x: q.x * 8, y: q.y * 8, w: q.w * 8, h: q.h * 8 }),
+      // (the cells are on the screen as the game shows it: a line higher than their row times 8, see owScreenCellsUp –
+      // the screen's last line is of a row below the border's)
+      cellAt: (px, py) => {
+        if (!this.r || px < 0 || py < 0 || px >= W || py >= H) return null;
+        const y = Math.floor((py + this.up()) / 8);
+        return y < OW_L3_ROWS ? { x: Math.floor(px / 8), y } : null;
+      },
+      box: (q) => ({ x: q.x * 8, y: q.y * 8 - this.up(), w: q.w * 8, h: q.h * 8 }),
       brush: () => this.brush,
       whyNot: (x, y) => (this.refused = this.refusal(x, y))?.kind ?? '',
       tell: () => { if (this.refused) refusalToast(this.app.rom, this.refused); },
@@ -120,6 +126,8 @@ export class BorderView {
     if (!r) this.buildPicker();
   }
 
+  private up(): number { return this.r ? owScreenCellsUp(this.r) : 0; }
+
   private paint(): void {
     const ctx = this.canvas.getContext('2d')!, img = ctx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
     px.fill(0xff22201b);
@@ -128,13 +136,14 @@ export class BorderView {
       // (dimmed: a third of each color)
       else for (let i = 0; i < px.length; i++) { const c = this.frame[i]; px[i] = 0xff000000 | (((c >> 16) & 0xff) / 3) << 16 | (((c >> 8) & 0xff) / 3) << 8 | ((c & 0xff) / 3); }
     }
-    const r = this.r;
+    const r = this.r, up = this.up();
     if (r) {
       const g = owLayer3Grid(r), tc = new TileCache(r.vram, r.cgram, layer3CharBase(r.ppuRegs));
-      for (let y = 0; y < OW_L3_ROWS; y++) for (let x = 0; x < OW_L3_COLS; x++) {
+      // (with the row below the border's: the screen's last line is its first)
+      for (let y = 0; y <= OW_L3_ROWS; y++) for (let x = 0; x < OW_L3_COLS; x++) {
         const i = g.entry(x, y);
         if (i < 0) continue;
-        blit8(px, W, H, tc.get(this.stroke.get(i) ?? layer3Word(r.vram, i), 2), x * 8, y * 8);
+        blit8(px, W, H, tc.get(this.stroke.get(i) ?? layer3Word(r.vram, i), 2), x * 8, y * 8 - up);
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -144,8 +153,9 @@ export class BorderView {
     ctx.beginPath();
     for (let y = 0; y < OW_L3_ROWS; y++) for (let x = 0; x < OW_L3_COLS; x++) {
       if (!owL3GameWrites(x, y)) continue;
-      for (const d of [0, 4]) { ctx.moveTo(x * 8 + d, y * 8 + 8); ctx.lineTo(x * 8 + 8, y * 8 + d); }
-      ctx.moveTo(x * 8, y * 8 + 4); ctx.lineTo(x * 8 + 4, y * 8);
+      const y0 = y * 8 - up;
+      for (const d of [0, 4]) { ctx.moveTo(x * 8 + d, y0 + 8); ctx.lineTo(x * 8 + 8, y0 + d); }
+      ctx.moveTo(x * 8, y0 + 4); ctx.lineTo(x * 8 + 4, y0);
     }
     ctx.stroke();
     if (!r) {

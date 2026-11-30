@@ -21,6 +21,8 @@ import { installBgMap16Ext } from './bgmap16.ts';
 import { installPrefabPatch } from './prefabs.ts';
 import { newStyleExits } from './exitgraph.ts';
 import { installFastRom } from './fastrom.ts';
+import { installPresentsPicture } from './presentspicture.ts';
+import { gamePictureOf } from './presents.ts';
 import { keepCleanSharedPalettes } from './sharedpal.ts';
 import { keepCleanGame, isCleanRom } from './cleangame.ts';
 import { LevelEmulator } from './levelemu.ts';
@@ -71,6 +73,8 @@ export async function installEditorPatches(rom: Rom): Promise<void> {
   asar(installLayer3Patch(rom));
   asar(installOwTeleportPatch(rom));
   asar(installScrollFixPatch(rom));
+  // (Nintendo Presents' picture begins as the game's logo: what the emulated clean game shows there)
+  asar(installPresentsPicture(rom, gamePictureOf(clean)));
   installTranslevelPatch(rom);
   installOwMap16Patch(rom);
   installLevelFlagsPatch(rom);

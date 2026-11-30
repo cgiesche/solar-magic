@@ -392,8 +392,28 @@ input.invalid, input.invalid:focus { outline: 1px solid var(--danger); border-co
 label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .game-field { padding: 2px 8px; }
 .game-num { width: 5em; }
-.game-colour { width: 3em; padding: 0; flex-shrink: 0; }
-.game-field-note { min-width: 0; }
+/* Nintendo Presents' page (presentspage.ts): its side panel's tabs stay while the panel scrolls – at the panel's very top: a sticky box stays inside the scroller's padding, in which what is scrolled away would show above it, so the panel has none at the top (the tabs have their own); the picture's palette: 16 swatches in a row, as wide as the panel */
+.presents-side { padding-top: 0; }
+.presents-tabs { position: sticky; top: 0; z-index: 4; background: var(--surface); }
+.presents-pal { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; padding: 4px 8px; }
+.presents-pal .pt-sw { width: auto; height: auto; aspect-ratio: 1; }
+.presents-pal-tools { flex-wrap: wrap; }
+.presents-box { margin: 4px 8px; }
+.presents-import { display: flex; flex-direction: column; gap: 10px; max-width: 1060px; }
+.presents-import-views { display: flex; flex-wrap: wrap; gap: 12px; }
+/* (the two pictures beside each other, at most twice their size and no higher than a part of the window, so that the numbers below are seen) */
+.presents-import-views figure { margin: 0; flex: 1 1 256px; min-width: 0; max-width: min(512px, 46vh); }
+.presents-import-views canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--border) 0% 50%) 0 0 / 16px 16px; }
+.presents-import-views.pending canvas, .presents-import-facts.pending { opacity: .45; }
+.presents-import-facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.presents-import-options { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+/* (a choice's label, dropdown and swatch wrap in a narrow window; a switch keeps its box beside its text) */
+.presents-import-options div.row { flex-wrap: wrap; max-width: 100%; }
+.presents-import-options label.row { align-items: flex-start; }
+.presents-import-options select { max-width: 100%; min-width: 0; }
+.presents-import-back { flex: none; width: 18px; height: 18px; }
+.presents-side .game-field .pt-slider { min-width: 0; }
+.presents-paint > .row, .presents-paint > .hint { padding: 2px 8px; flex-wrap: wrap; }
 .game-play-saves { display: inline-flex; align-items: center; gap: 4px; }
 .game-start-message { font-family: var(--font-mono, monospace); white-space: pre; overflow-x: auto; }
 .game-mark { display: inline-block; width: 0.8em; height: 0.8em; border: 2px solid; margin-right: 6px; vertical-align: -0.1em; }

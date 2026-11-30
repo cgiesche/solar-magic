@@ -22,10 +22,10 @@ import { holds, type RomReads } from './romdeps.ts';
 import { ownerOf } from './patchreg.ts';
 import { gameScreens, type ReachedScreen } from './pregame.ts';
 import { drive, driveOn } from './drive.ts';
+import { bootFrames } from './presentspicture.ts';
 
 export const SAVE_FILES = 3; // the file select's
 const SAVE_FRAMES = 240, SAVED = 8; // a save: until the game writes SRAM, and stopped for this many frames
-const BOOT_FRAMES = 2000; // from power-on to the title screen
 const LEAVE_FRAMES = 120; // a button pressed until the title screen is left
 const LOAD_FRAMES = 3000; // from the file chosen to its overworld (an intro's message closed)
 const LEVEL_FLAGS = RAM.levelFlagsEnd - RAM.levelFlags;
@@ -96,7 +96,7 @@ export function loadSave(emu: LevelEmulator, sram: Uint8Array, file: number, hoo
   try {
     drive(s, { from: null, sram }, (d) => {
       d.watch(null);
-      d.wait((m) => m === GM.title, BOOT_FRAMES);
+      d.wait((m) => m === GM.title, bootFrames(emu.rom));
       d.press((m) => m !== GM.title, LEAVE_FRAMES);
       d.settle();
       if (d.mode === GM.fileSelect) {

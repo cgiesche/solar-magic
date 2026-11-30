@@ -78,6 +78,9 @@ export class Snes implements Bus {
   sramWrites = 0; // SRAM bytes written since power-on, counted (not part of the state: loadframes.ts)
   romSkipMask: Uint8Array | null = null; // the same per byte (1 = not recorded), e.g. GFX file data
   romMasked: RomReads | null = null; // when set: records the reads romSkipMask leaves out
+  // [start, end) ROM offsets of code whose reads of what romSkipMask leaves out romMasked doesn't record either (the
+  // instruction reading – a DMA: the one starting it – lies there): LevelEmulator.boot, Nintendo Presents' picture
+  romMaskedApart: readonly [number, number] | null = null;
   // data provenance tracking (ROM offset each WRAM/CGRAM byte was copied from, see trackSources)
   taintOn = false;
   taint = new Int32Array(0x20000).fill(-1);
@@ -211,7 +214,12 @@ export class Snes implements Bus {
   // first read of a ROM page (or a read in a byte page) while reads are recorded
   private recordRead(ro: number): void {
     if (this.romSkip.has(ro)) return;
-    if (this.romSkipMask !== null && this.romSkipMask[ro] === 1) { this.romMasked?.read(ro); return; }
+    if (this.romSkipMask !== null && this.romSkipMask[ro] === 1) {
+      const apart = this.romMaskedApart;
+      if (apart !== null) { const at = this.romOffset((this.cpu.pbr << 16) | this.cpu.pc); if (at >= apart[0] && at < apart[1]) return; }
+      this.romMasked?.read(ro);
+      return;
+    }
     const r = this.romReads!;
     if (r.bytePages[ro >> 8]) r.bytes.add(ro); else r.pages[ro >> 8] = 1;
   }
@@ -663,10 +671,16 @@ export class Snes implements Bus {
         this.irqFlag = true;
         cpu.irqLine = true;
       }
-      if (this.ppu && this.line < 224) {
+      // The console's scanline 0 is not shown: the picture is its scanlines 1–224, the frame's rows 0–223. A row is
+      // drawn whole when its scanline starts, with the registers as the line before left them: HDMA is set up in
+      // scanline 0 and transfers at the end of every line for the next (its first entry is the top row's), and what
+      // the V-IRQ's handler of scanline V writes shows from the frame's row V on (#570).
+      if (this.ppu) {
         if (this.line === 0) this.hdmaInit();
-        this.hdmaLine();
-        this.ppu.renderLine(this.line);
+        else if (this.line <= 224) {
+          this.hdmaLine();
+          this.ppu.renderLine(this.line - 1);
+        }
       }
       const start = this.lineAt, target = start + MASTER_PER_LINE;
       this.lineAt = target;

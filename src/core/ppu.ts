@@ -63,6 +63,10 @@ export class PPU {
     }
   }
 
+  // The frame's row y (0–223) is the console's scanline y + 1: its scanline 0 is not shown. At scanline V a BG shows
+  // its line V + VOFS – the frame's row y the line y + 1 + VOFS, so a game that wants a tilemap's first line at the top
+  // scrolls to -1 – and an OBJ the line V - 1 - Y of itself: one at Y begins in the frame's row Y. A BG's line r is in
+  // the same row as an OBJ at Y = r - VOFS - 1 (#570).
   renderLine(y: number): void {
     if (y >= 224) return;
     const s = this.snes;
@@ -160,7 +164,7 @@ export class PPU {
     const nba = r[0x0b + (bg >> 1)];
     const charBase = ((bg & 1 ? nba >> 4 : nba) & 0x0f) << 13;
     const hofs = this.hofs[bg], vofs = this.vofs[bg];
-    const yy = (y + vofs) & (tall ? 0x1ff : 0xff);
+    const yy = (y + 1 + vofs) & (tall ? 0x1ff : 0xff);
     const ty = yy >> 3, fy = yy & 7;
     const main = this.lineMain, prio = this.linePrio, sub = this.lineSub, sprio = this.subPrio, layerOf = this.mainMathOk;
     const tileBytes = bpp * 8;
@@ -239,10 +243,13 @@ function mathColor(a: number, b: number, subtract: boolean, half: boolean): numb
   return r | (g << 5) | (bl << 10);
 }
 
+// The screen's brightness (INIDISP's low nibble) scales each of a colour's three 5-bit channels by brightness / 15,
+// rounded: 15 is the colour as it is, 0 is black with the display on (bsnes' light table; Mesen2 the same by 15, cut
+// off; the console's is an analogue step of the DACs – #583). A channel's 8 bits are its 5 with the upper 3 repeated.
+const LIGHT = new Uint8Array(16 * 32);
+for (let l = 0; l < 16; l++) for (let c = 0; c < 32; c++) { const v = Math.round((c * l) / 15); LIGHT[l * 32 + c] = (v << 3) | (v >> 2); }
+
 function toRGBA(c: number, bright: number): number {
-  const f = (bright + 1) / 16;
-  const r = Math.round(((c & 31) << 3 | (c & 31) >> 2) * f);
-  const g = Math.round((((c >> 5) & 31) << 3 | ((c >> 5) & 31) >> 2) * f);
-  const b = Math.round((((c >> 10) & 31) << 3 | ((c >> 10) & 31) >> 2) * f);
-  return (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+  const l = bright * 32;
+  return (0xff000000 | (LIGHT[l + ((c >> 10) & 31)] << 16) | (LIGHT[l + ((c >> 5) & 31)] << 8) | LIGHT[l + (c & 31)]) >>> 0;
 }

@@ -45,10 +45,10 @@ export function clear(el: HTMLElement): HTMLElement {
 }
 
 // `ok`: whether a value in range is allowed too (text: not allowed, and why); `expect`: the allowed values,
-// for the tooltip and the error
+// for the tooltip and the error. The mouse wheel steps it (installStepFields).
 export function hexInput(value: number, digits: number, onChange: (v: number) => void, max = (1 << (digits * 4)) - 1, ok: (v: number) => boolean | string = () => true, expect = `hex 0–${max.toString(16).toUpperCase()}`): HTMLInputElement {
   const inp = h('input', {
-    class: 'hex', value: value.toString(16).toUpperCase().padStart(digits, '0'), size: digits + 1, maxLength: digits,
+    class: 'hex', value: value.toString(16).toUpperCase().padStart(digits, '0'), size: digits + 1, ...hexStep(0, max, digits),
     spellcheck: false, title: expect,
   });
   let why = '';
@@ -95,12 +95,32 @@ export function fieldTakesKey(e: KeyboardEvent): boolean {
   return false;
 }
 
+// a field of a hex number the mouse wheel steps (hexStep): its smallest and largest value
+const hexRange = (t: HTMLInputElement): [number, number] | null => (t.dataset.hexMax === undefined ? null : [parseInt(t.dataset.hexMin ?? '0', 16), parseInt(t.dataset.hexMax, 16)]);
+const isNumberField = (t: EventTarget | null): t is HTMLInputElement => t instanceof HTMLInputElement && (t.type === 'number' || hexRange(t) !== null);
 const isStepField = (t: EventTarget | null): t is HTMLSelectElement | HTMLInputElement =>
-  t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type === 'range');
+  t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type === 'range') || isNumberField(t);
 
-// dropdowns and sliders, everywhere: one changed with the keys keeps the focus when its panel is built anew on the
-// change (the field at the same place in the new panel, of the same kind and label, gets it), so the keys step on;
-// the mouse wheel over a slider steps it (input and change, as a key would)
+// A text field of a hex number (`digits` wide, `min`–`max`) that the mouse wheel steps as it does a number field
+// (installStepFields): the attributes to give it.
+export const hexStep = (min: number, max: number, digits = 2): Record<string, string | number> =>
+  ({ 'data-hex-min': min.toString(16), 'data-hex-max': max.toString(16), 'data-hex-digits': digits, maxlength: digits });
+
+// one step of a slider or number field, up or down, within its range; whether its value changed
+function stepField(t: HTMLInputElement, up: boolean): boolean {
+  const was = t.value, hex = hexRange(t);
+  if (hex) {
+    const v = /^[0-9a-f]+$/i.test(was.trim()) ? parseInt(was.trim(), 16) : NaN;
+    if (Number.isNaN(v)) return false;
+    t.value = Math.max(hex[0], Math.min(hex[1], v + (up ? 1 : -1))).toString(16).toUpperCase().padStart(Number(t.dataset.hexDigits ?? 2), '0');
+  } else if (up) t.stepUp(); else t.stepDown();
+  return t.value !== was;
+}
+
+// dropdowns, sliders and number fields, everywhere: one changed with the keys keeps the focus when its panel is built
+// anew on the change (the field at the same place in the new panel, of the same kind and label, gets it), so the keys
+// step on; the mouse wheel over a slider or a number field steps it (input and change, as a key would) – not while
+// the wheel scrolls what the field is in: a turn begun elsewhere goes on scrolling when the field comes under the mouse
 export function installStepFields(): void {
   const label = (t: Element) => t.previousElementSibling?.textContent ?? '';
   const remember = (e: Event) => {
@@ -114,7 +134,11 @@ export function installStepFields(): void {
     // the panel may be built anew right on the change or a little later (after an asynchronous ROM edit), even
     // more than once: watched for a second, as long as the focus does not go elsewhere
     let cur = t;
+    // (a number field's change comes when the focus leaves it, too: then it is not given back)
+    let left = false;
+    if (isNumberField(t)) t.addEventListener('blur', () => { left = true; }, { once: true });
     const done = (): boolean => {
+      if (left) return true;
       if (cur.isConnected) return document.activeElement !== cur;
       const a = document.activeElement;
       if (a && a !== document.body) return true;
@@ -147,6 +171,7 @@ export function installStepFields(): void {
   let over: HTMLInputElement | null = null;
   let changed = false;
   let rest = 0;
+  let scrolled = -Infinity; // when the wheel last turned on something else: a scroll, which goes on over a field
   const settle = () => {
     clearTimeout(rest);
     if (over && changed) over.dispatchEvent(new Event('change', { bubbles: true }));
@@ -154,7 +179,7 @@ export function installStepFields(): void {
   };
   document.addEventListener('wheel', (e) => {
     const t = e.target;
-    if (!(t instanceof HTMLInputElement) || t.type !== 'range' || t.disabled || e.ctrlKey) return;
+    if (!(t instanceof HTMLInputElement) || !(t.type === 'range' || isNumberField(t)) || t.disabled || t.readOnly || e.ctrlKey || e.timeStamp - scrolled < 300) { scrolled = e.timeStamp; return; }
     e.preventDefault();
     if (over !== t) { settle(); over = t; acc = 0; }
     const d = e.deltaMode === 0 ? e.deltaY : e.deltaY * 100;
@@ -169,9 +194,7 @@ export function installStepFields(): void {
       up = acc < 0;
       acc = 0;
     }
-    const was = t.value;
-    if (up) t.stepUp(); else t.stepDown();
-    if (t.value === was) return;
+    if (!stepField(t, up)) return;
     changed = true;
     t.dispatchEvent(new Event('input', { bubbles: true }));
     clearTimeout(rest);

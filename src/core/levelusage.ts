@@ -6,7 +6,7 @@
 //   of its BG tilemap. Kept in the result cache per level, valid while the ROM bytes the load read and
 //   the level's data (fed to the load as an overlay, see LevelOverride) are unchanged.
 // - Links of a tile outside the levels: tiles acting like it, prefabs holding it, blocks on it.
-// - GFX slots (gfxslots.ts) and sprites are read from the ROM.
+// - Sprites are read from the ROM. (Who uses a graphics file: gfxusers.ts.)
 
 import { snesToPc, type Rom } from './rom.ts';
 import { storeKey, unrecorded, type ResultCache, type CacheEntry } from './romdeps.ts';
@@ -20,11 +20,11 @@ import { bgFromWram, BG_SIZE } from './bg.ts';
 import { map16Tile } from './ram.ts';
 import { inputHash, levelInput } from './inputs.ts';
 import { flagBytes, usedFlags, prefabTiles } from './cdm16.ts';
-import { DM16_EXT, VANILLA_GFX, GFX_FILES, gfxEntry } from './patches.ts';
+import { DM16_EXT, VANILLA_GFX } from './patches.ts';
 import { PREFAB_EXT, listPrefabs } from './prefabs.ts';
 import { EXT_FIRST, EXT_TILES, actsLike, extTileWords, DEFAULT_ACTS } from './map16ext.ts';
 import { loadBlockProject } from './blocks.ts';
-import { levelSlots, type GfxSlot } from './gfxslots.ts';
+import type { GfxSlot } from './gfxslots.ts';
 
 // levels with data of their own: the game's (000-024, 101-13B) and those whose layer 1 data was moved
 // into the expanded ROM
@@ -272,30 +272,15 @@ export function unusedFgTiles(rom: Rom, levels: Iterable<LevelTiles>, blank: num
 // the header of level n as saved
 export const savedHeader = (rom: Rom, n: number): PrimaryHeader => parsePrimaryHeader(rom.bytes(rom.r24(L1_PTRS + n * 3), 5));
 
+// a level using a graphics file, and in which slots (who uses a file: gfxusers.ts)
 export interface GfxUser { level: number; slots: string[] }
-// file → the levels using it and in which slots (defaults included); `header`: a level's header when not
-// the saved one (the open level)
-export function gfxUsage(rom: Rom, levels: Iterable<number>, header: (n: number) => PrimaryHeader = (n) => savedHeader(rom, n)): Map<number, GfxUser[]> {
-  const m = new Map<number, GfxUser[]>();
-  for (const n of levels) {
-    let hd;
-    try { hd = header(n); } catch { continue; }
-    for (const s of levelSlots(rom, n, hd)) {
-      if (s.file === 0xff) continue;
-      const l = m.get(s.file) ?? [];
-      const u = l.find((x) => x.level === n);
-      if (u) u.slots.push(s.name); else l.push({ level: n, slots: [s.name] });
-      m.set(s.file, l);
-    }
-  }
-  return m;
-}
 
 // Where a level's Map16 tiles drawing from a file were made for, after its slot `name` changed (before →
 // now), when that is another layer slot: the ExGFX that left the slot is still in another one (moved), or
-// the new ExGFX is in another slot in other levels (`levels`: how many, 0 when moved). Null: the tiles fit.
+// the new ExGFX is in another slot in other levels (`levels`: how many, 0 when moved; `users`: the levels using a
+// file, gfxusers.ts). Null: the tiles fit.
 export interface SlotMove { file: number; from: GfxSlot; to: GfxSlot; levels: number }
-export function slotMove(before: GfxSlot[], now: GfxSlot[], name: string, usage: Map<number, GfxUser[]>, level: number): SlotMove | null {
+export function slotMove(before: GfxSlot[], now: GfxSlot[], name: string, users: (file: number) => GfxUser[], level: number): SlotMove | null {
   const was = before.find((x) => x.name === name), is = now.find((x) => x.name === name);
   if (!was || !is) return null;
   const elsewhere = (file: number) => now.find((x) => x.map16 && x.name !== name && x.file === file);
@@ -303,17 +288,10 @@ export function slotMove(before: GfxSlot[], now: GfxSlot[], name: string, usage:
   if (moved) return moved.first === was.first ? null : { file: was.file, from: was, to: moved, levels: 0 };
   if (is.file === 0xff || is.file < VANILLA_GFX || elsewhere(is.file)) return null;
   const count = new Map<string, number>();
-  for (const u of usage.get(is.file) ?? []) if (u.level !== level) for (const n of u.slots) count.set(n, (count.get(n) ?? 0) + 1);
+  for (const u of users(is.file)) if (u.level !== level) for (const n of u.slots) count.set(n, (count.get(n) ?? 0) + 1);
   const best = [...count.entries()].filter(([n]) => n !== name && now.some((x) => x.map16 && x.name === n)).sort((a, b) => b[1] - a[1])[0];
   const from = best && now.find((x) => x.name === best[0]);
   return from && from.first !== is.first ? { file: is.file, from, to: is, levels: best[1] } : null;
-}
-
-// ExGFX files in the ROM that no level's slot uses
-export function unusedExGfx(rom: Rom, levels: Iterable<number>, usage = gfxUsage(rom, levels)): number[] {
-  const out: number[] = [];
-  for (let i = VANILLA_GFX; i < GFX_FILES; i++) if (gfxEntry(rom, i) && !usage.has(i)) out.push(i);
-  return out;
 }
 
 // ---------- sprites (from the ROM) ----------

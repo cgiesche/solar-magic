@@ -145,8 +145,8 @@ export type AppEvent =
 export type PasteHintAt = PasteHint & { level: number; layer: 'l1' | 'l2'; objects: LevelObject[] };
 
 // IndexedDB keys of the result cache: its name and version (bump when result formats change or old results may be
-// wrong: 4 keeps several inputs per key)
-const CACHE_NAME = 'rc', CACHE_VERSION = 4, CACHE_PREFIX = `${CACHE_NAME}${CACHE_VERSION}:`;
+// wrong: 4 keeps several inputs per key; 5: the sprite images are a line lower, #579)
+const CACHE_NAME = 'rc', CACHE_VERSION = 5, CACHE_PREFIX = `${CACHE_NAME}${CACHE_VERSION}:`;
 // stored results whose keys are no longer used (s2.: sprite probes per tileset, now once for all, blockprobe.ts spriteKey)
 const retiredKey = (stored: string) => stored.startsWith(`${CACHE_PREFIX}s2.`);
 const SWEEP_SLICE = 64; // stored results checked against the ROM per background slice (ResultCache.sweep)

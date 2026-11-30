@@ -13,6 +13,8 @@
 // it does, and the same boot is run once more, on a machine of its own, for the first result that leaves out other
 // bytes (recorded: behaviour beside pictures, about 0.1 s); those reads are kept with the snapshot. One boot whose
 // reads are sorted afterwards isn't possible: reads are recorded by page (romdeps.ts), ADR 0008 says more.
+// Not among the boot's reads, of any kind: the overworld's sprite slots and Nintendo Presents' picture, which the boot
+// reads and nothing of which is left in the machine (LevelEmulator.boot).
 
 import type { Rom } from './rom.ts';
 import type { Snes, SnesState } from './snes.ts';

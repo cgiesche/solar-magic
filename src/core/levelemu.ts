@@ -17,6 +17,7 @@ import { findSpriteTables, spriteTablesHold } from './spritetables.ts';
 import { applyTriggers, type TriggerView } from './extrigger.ts';
 import { inputHash, levelInput } from './inputs.ts';
 import { driveOn } from './drive.ts';
+import { bootFrames, picturePlaces, pictureBootRanges } from './presentspicture.ts';
 import { GM, RAM, SPR, MAP_BASE, MAP_SIZE, MAP_HI, CDM16_FLAGS, MUSIC_FADE, getS16, set16, setSpritePos, freezeActors } from './ram.ts';
 
 export const OV_L1 = 0x0000; // overlay offsets
@@ -156,6 +157,16 @@ export class LevelEmulator {
   // layer 3's tilemap anew and doesn't read the picture (testtitlescreen.ts): the picture's reads aren't recorded as
   // the boot's but kept on their own in the snapshot. So painting it boots the snapshot again and keeps every result
   // that doesn't show the title screen (#550); a result that does counts them (record 'title screen').
+  // It shows Nintendo Presents' picture (presentspicture.ts) on the way, of which nothing is left in the machine on
+  // the title screen: the title screen's load writes anew all the picture's patch wrote, and the machine is the same
+  // with any picture – with each of the seven slots loaded a frame later, the game's state the same
+  // (tools/testpresentsboot.ts). So none of the picture's reads are the boot's (#581): not its slots' words, palette
+  // and tilemap, and not what the patch's own code reads of the graphics files and their pointers to upload the
+  // slots' files (the reads made while the CPU is in the patch's code, Snes.romMaskedApart – a file the title screen's
+  // load reads too is recorded by that read). A stroke, a colour, a file chosen for a slot or a pixel drawn in a slot's file keeps the
+  // snapshot and every result. The same for the screen's attributes – its fades and time, its sound and song: the
+  // machine on the title screen is the same with any of them but for its clock (the frames the screen took; the
+  // sound driver's ports are sent and cleared long before), so their reads aren't the boot's either.
   // The per-sprite tables are found from the snapshot (spritetables.ts) when those found for the ROM no longer hold
   // (or none were): the boot's reads are then recorded by byte, and kept by byte only in the tables' pages.
   boot(): void {
@@ -173,22 +184,27 @@ export class LevelEmulator {
       picture.read(a, b - a);
       for (let o = a; o < b; o++) skipped.push(o);
     }
+    const pic = unrecorded(this.rom, () => picturePlaces(this.rom));
+    for (const [a, b] of pictureBootRanges(this.rom)) for (let o = a; o < b; o++) skipped.push(o);
     for (const o of skipped) s.romSkip.add(o);
     s.romMasked = masked;
+    s.romMaskedApart = pic?.code ?? null; // (the picture's patch's reads of the files it uploads)
     s.romReads = null; // (the boot's own mask applies, not the one of a recording around it: romdeps.ts record)
     const find = !spriteTablesHold(this.rom);
     let reads: RomReads;
     try {
       reads = record(this.rom, () => {
         let f = 0;
+        const max = bootFrames(this.rom);
         while (s.wram[RAM.gameMode] !== GM.title) {
           s.runFrame();
-          if (++f > 2000) throw new Error('boot did not reach title screen');
+          if (++f > max) throw new Error('boot did not reach title screen');
         }
       }, { cpu: s, mask: () => mask, counted: false, fine: find }).reads;
     } finally {
       s.romReads = outerReads;
       s.romMasked = outerMasked;
+      s.romMaskedApart = null;
       for (const o of skipped) s.romSkip.delete(o);
     }
     this.snapshot = new BootSnapshot({ state: s.saveState(), rom: this.rom.data.slice(), leaves, reads, masked, picture });

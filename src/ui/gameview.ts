@@ -5,14 +5,14 @@
 // (owborder.ts: each map's layer 3 fixed on the screen) and the menus' texts (menutext.ts: the cells of a menu's
 // stripe image, in place; the cursor's cells and the cells the game writes over are marked) – painted with layer 3's
 // 8x8 tiles as every brush editor paints (brushsurface.ts, ADR 0011); a stroke is one ROM edit when the mouse is
-// released. Nintendo Presents has fields beside its picture (presents.ts: what the game reads the logo from). The
-// title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
+// released. Nintendo Presents has a page of its own (presentspage.ts: the screen is a picture the editor's patch
+// draws, to begin with the game's logo – painted, timed and made from an image there, presentspicpage.ts). The title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
 // game's at the playhead, played and recorded there. The other screens are pictures; an editor for one of them
 // replaces its picture in `showScreen`. "Start of game" (startpage.ts) is no screen: what a new save file starts with –
 // the intro, the lives, the start position, the initial level flags – beside the intro's picture.
 
 import type { App } from './app.ts';
-import { h, toast, attachPanZoom, zoomControl, hexInput } from './dom.ts';
+import { h, toast, attachPanZoom, zoomControl } from './dom.ts';
 import { iconLabel } from './icons.ts';
 import { LevelEmulator } from '../core/levelemu.ts';
 import { TileCache } from '../core/render.ts';
@@ -23,8 +23,7 @@ import { startPage } from './startpage.ts';
 import { GAME_SCREENS, gameScreenKind, gameScreens, reachedScreenIds, screenPicture, type GameScreenId, type ReachedScreen, type ScreenPicture } from '../core/pregame.ts';
 import { MENU_COLS, MENU_ROWS, menuText, paintMenuCell, paintedOverwritten, writeMenuText, type MenuText } from '../core/menutext.ts';
 import { pcToSnes } from '../core/rom.ts';
-import { presentsLogo, sharedFields, writePresentsValue, type PresentsValue, type LogoObj } from '../core/presents.ts';
-import { htmlOf } from './gfx/palettetab.ts';
+import { PresentsPage } from './presentspage.ts';
 import { layer3WordText } from '../core/layer3map.ts';
 import { layer3Picker } from './l3picker.ts';
 import { fillPixels, hidePickerPreview } from './pickerview.ts';
@@ -67,6 +66,8 @@ export class GameView {
   private screens: GameScreenId[] = []; // the screens the game gets into (pregame.ts), as of the ROM shown
   private screenCanvas = h('canvas', { class: 'game-canvas game-screen', width: W, height: 224 });
   private screenInfo = h('div', { class: 'panel game-pick' });
+  private presents: PresentsPage; // Nintendo Presents' page
+  private presentsShown = false;
   private listTimer = 0;
   // the menu whose text is edited (the tab is its screen): the text as in the ROM, the tilemap with the stroke being
   // painted, the picture with it
@@ -86,6 +87,8 @@ export class GameView {
     this.app = app;
     this.border = new BorderView(app);
     this.border.setStatus = (t) => { this.status.textContent = t; };
+    this.presents = new PresentsPage({ app, status: (t) => { this.status.textContent = t; }, shown: () => this.root.isConnected && this.tab === 'presents' && this.presentsShown,
+      reach: () => { this.showOther(); this.listScreens(); } });
     // the zoom as in every view (#489): whole SNES pixels 1×–6×, shown in percent
     this.zoomCtl = zoomControl(() => this.zoom, (z) => this.setZoom(z), 1, 6, () => [1, 2, 3, 4, 5, 6]);
     this.bar = h('div', { class: 'ctxbar' }, this.title,
@@ -99,6 +102,7 @@ export class GameView {
       app,
       emulator: () => this.emulator(),
       shown: () => this.root.isConnected && this.tab === 'title',
+      page: () => this.tab === 'title',
       head: (state) => { this.head = state; if (this.tab === 'title') { this.surface.drop(); this.redraw(); } },
       frame: (frame) => this.showFrame(frame),
     });
@@ -108,7 +112,7 @@ export class GameView {
       cellAt: (px, py) => (this.map && !this.moves.live ? this.cellAt(px, py) : null),
       box: (r) => {
         const y0 = this.cellY(r.y), y1 = this.cellY(Math.min(TITLE_ROWS - 1, r.y + r.h - 1));
-        return y0 < 0 || y1 < 0 ? null : { x: r.x * 8, y: y0, w: Math.min(r.w, TITLE_COLS - r.x) * 8, h: y1 + 8 - y0 };
+        return { x: r.x * 8, y: y0, w: Math.min(r.w, TITLE_COLS - r.x) * 8, h: y1 + 8 - y0 };
       },
       brush: () => this.brush,
       stamp: (x, y) => this.stamp(x, y),
@@ -144,10 +148,14 @@ export class GameView {
     attachPanZoom(this.scroller, () => this.zoom, (z, ax, ay) => this.setZoom(z, ax, ay), 1, 6, () => [1, 2, 3, 4, 5, 6]);
     this.root = h('div', { class: 'center' }, h('div', { class: 'level-view' }, this.scroller), this.moves.strip, h('div', { class: 'statusbar' }, this.status));
     this.side = h('div', { class: 'ow-side' }, this.moves.panel, this.pickPanel);
+    this.presents.takeDrops([this.scroller, this.side]);
     this.buildList();
     // a ROM edit, undo or redo: shown as in the ROM (a stroke being painted is dropped)
     app.on('rom-change', () => {
       if (!this.root.isConnected) return;
+      // (Nintendo Presents' picture painted: its page shows it from the machine it has – the game is not run again,
+      // and reaches the screens it reached)
+      if (this.tab === 'presents' && this.presentsShown && this.presents.romChanged()) return;
       // (the list a moment later: the game run to every screen again, not while a stroke's edit is shown)
       clearTimeout(this.listTimer);
       this.listTimer = window.setTimeout(() => { if (this.root.isConnected) this.listScreens(); }, 300);
@@ -183,7 +191,8 @@ export class GameView {
     const border = tab === 'border', edited = tab === 'title';
     this.title.textContent = border ? `${MAP_NAMES[map]} – overworld border` : tab === 'start' ? START_TAB.name : gameScreenKind(tab).name;
     this.menu = null;
-    if (!edited) { this.moves.leave(); this.moves.strip.hidden = true; }
+    this.leavePresents();
+    if (!edited) this.moves.leave(); // (its timeline goes with it)
     if (border) {
       this.scroller.replaceChildren(this.border.root);
       this.side.replaceChildren(this.border.side);
@@ -232,7 +241,13 @@ export class GameView {
   onOpenLevel: (n: number, then?: () => void) => void = () => {};
   // Esc: a stroke or pick in progress cancelled (else the workspace is left); whether it was taken
   key(e: KeyboardEvent): boolean {
-    return this.tab === 'border' ? this.border.key(e) : this.tab === 'title' ? this.moves.key(e) || this.surface.key(e) : this.menu ? this.menuSurface.key(e) : false;
+    return this.tab === 'border' ? this.border.key(e) : this.tab === 'title' ? this.moves.key(e) || this.surface.key(e) : this.menu ? this.menuSurface.key(e)
+      : this.presentsShown ? this.presents.key(e) : false;
+  }
+  // Nintendo Presents' page is no longer the one shown: its stroke dropped, its play ended
+  private leavePresents(): void {
+    this.presents.leave();
+    this.presentsShown = false;
   }
 
   // the emulator of the ROM shown (its boot the app's)
@@ -248,8 +263,8 @@ export class GameView {
   private showScreen(id: GameScreenId): void {
     const kind = gameScreenKind(id), ctx = this.screenCanvas.getContext('2d')!;
     let why = '', note = 'The picture is the game\'s own: the editor runs the game to this screen as a player gets there. It can\'t be edited here yet.';
-    let fields: HTMLElement[] = [];
     this.menu = null;
+    this.leavePresents();
     try {
       const emu = this.emulator(), screens = gameScreens(emu), screen = screens.find((s) => s.id === id);
       const text = screen && kind.menu ? menuText(emu, screen, screens) : null;
@@ -263,15 +278,23 @@ export class GameView {
         this.buildPicker();
         return;
       }
+      if (screen && id === 'presents') {
+        // its own page (presentspage.ts), left in place when shown already: the side panel stays scrolled where it was
+        // after an edit
+        if (this.presents.root.parentElement !== this.scroller || this.scroller.childElementCount !== 1) this.scroller.replaceChildren(this.presents.root);
+        if (this.presents.side.parentElement !== this.side || this.side.childElementCount !== 1) this.side.replaceChildren(this.presents.side);
+        this.presentsShown = true;
+        this.presents.show(emu, screen);
+        return;
+      }
       if (screen) {
         const img = ctx.createImageData(W, 224);
         new Uint32Array(img.data.buffer).set(screenPicture(emu, screen.state).frame);
         ctx.putImageData(img, 0, 0);
-        if (id === 'presents') fields = this.presentsFields(emu, screen);
-        if (fields.length) note = 'The picture is the game\'s own, at the logo\'s brightest. The fields are what the game was seen to read the logo from on the way here; a field changed is a byte of the ROM.';
         if (kind.menu) note = 'The picture is the game\'s own. The game draws this menu without a stripe image (a patch draws it another way, as Sprite Title Screen Menus does): its text can\'t be edited here.';
       } else why = `The game does not get to its ${kind.name.toLowerCase()}.`;
     } catch (e) {
+      this.leavePresents();
       why = `The game does not get to its ${kind.name.toLowerCase()}: ${e instanceof Error ? e.message : e}`;
     }
     if (why) { ctx.fillStyle = uiToken('--canvas-bg', '#15171b'); ctx.fillRect(0, 0, W, 224); }
@@ -280,7 +303,7 @@ export class GameView {
     this.status.textContent = why || `${kind.name}, as the game shows it`;
     this.screenInfo.replaceChildren(h('div', { class: 'panel-title' }, kind.name),
       h('p', { class: 'hint game-screen-about' }, `${kind.about}.`),
-      h('p', { class: 'hint game-screen-about' }, why || note), ...fields);
+      h('p', { class: 'hint game-screen-about' }, why || note));
   }
 
   // The start of a game (startpage.ts): the intro as the game shows it on a new file – without one, the file's first
@@ -289,6 +312,7 @@ export class GameView {
     const ctx = this.screenCanvas.getContext('2d')!;
     let status = '', body: HTMLElement[] = [], shown = false;
     this.menu = null;
+    this.leavePresents();
     try {
       const emu = this.emulator(), page = startPage(this.app, emu, {
         openLevel: (n) => this.onOpenLevel(n),
@@ -312,65 +336,6 @@ export class GameView {
     this.side.replaceChildren(this.screenInfo);
     this.status.textContent = status;
     this.screenInfo.replaceChildren(...body);
-  }
-
-  // Nintendo Presents' fields (presents.ts): each OBJ's position, tile and properties, the time, the colours, the
-  // graphics file – what the game reads from the ROM a field, what it computes a value
-  private presentsFields(emu: LevelEmulator, screen: ReachedScreen): HTMLElement[] {
-    const logo = presentsLogo(emu, screen), out: HTMLElement[] = [];
-    const hex = (n: number, d = 2) => n.toString(16).toUpperCase().padStart(d, '0');
-    const set = (what: string, f: PresentsValue, v: number, bytes: 1 | 2 = 1) => {
-      if (v === f.value) return;
-      try { this.app.romEdit(`Nintendo Presents: ${what}`, () => writePresentsValue(this.app.rom, f, v, bytes)); } catch (e) { toast(String(e instanceof Error ? e.message : e), 'error'); }
-    };
-    const row = (label: string, title: string, ...body: (HTMLElement | string)[]) => h('div', { class: 'prop game-field', title }, h('label', null, label), ...body);
-    const computed = (text: string) => h('span', { class: 'hint', title: 'The game computes this, or a patch draws it: not read from the ROM as a byte, no field' }, text);
-    const dec = (what: string, f: PresentsValue, min: number, max: number): HTMLElement => {
-      if (f.at < 0) return computed(String(f.value));
-      const inp = h('input', { type: 'number', min, max, value: String(f.value), class: 'game-num' });
-      inp.addEventListener('change', () => { const v = Math.round(Number(inp.value)); if (inp.value.trim() === '' || !(v >= min && v <= max)) inp.value = String(f.value); else set(what, f, v); });
-      return inp;
-    };
-    const hexField = (what: string, f: PresentsValue): HTMLElement => (f.at < 0 ? computed(`$${hex(f.value)}`) : hexInput(f.value, 2, (v) => set(what, f, v)));
-    // (a field several tiles read from one byte: once, named for them)
-    const of = (n: number[]) => (n.length === logo.objs.length && n.length > 1 ? 'all tiles' : `tile${n.length > 1 ? 's' : ''} ${n.join(', ')}`);
-    const group = (title: string, pick: (o: LogoObj) => PresentsValue, make: (what: string, f: PresentsValue) => HTMLElement, name: string, tip: string) => {
-      const fs = sharedFields(logo.objs, pick);
-      if (!fs.length) return;
-      out.push(h('div', { class: 'panel-title' }, title));
-      for (const g of fs) out.push(row(of(g.objs).replace(/^./, (c) => c.toUpperCase()), tip, make(`${name} of ${of(g.objs)}`, g.field)));
-    };
-    if (!logo.objs.length) out.push(h('p', { class: 'hint game-screen-about' }, 'The game shows no OBJ here: the logo is drawn another way (a patch\'s), and has no fields of its tiles.'));
-    else out.push(h('p', { class: 'hint game-screen-about' }, `The logo is ${logo.objs.length} OBJ ("tiles" below, numbered in the game's order), each ${logo.objs.every((o) => o.big) ? '16×16' : logo.objs.some((o) => o.big) ? '8×8 or 16×16' : '8×8'} pixels.`));
-    group('X position', (o) => o.x, (w, f) => dec(w, f, 0, 255), 'X', 'The tile\'s left edge on the screen, in pixels (0–255)');
-    group('Y position', (o) => o.y, (w, f) => dec(w, f, 0, 255), 'Y', 'The tile\'s top edge on the screen, in pixels (the screen shows 0–223)');
-    group('Tile', (o) => o.tile, hexField, 'tile number', 'The tile\'s number in the sprite graphics (hex): its top left 8×8 tile');
-    group('Properties', (o) => o.props, hexField, 'properties', 'YXPPCCCT (hex): Y flip, X flip, priority (2 bits), sprite palette (3 bits), the tile\'s page');
-    out.push(h('div', { class: 'panel-title' }, 'Time'));
-    if (logo.time) {
-      const t = logo.time;
-      out.push(row('Frames', 'The frames the game counts while the logo shows, before it goes on to the title screen (1–255; 60 frames are a second)',
-        dec('time', t, 1, 255), h('span', { class: 'hint' }, `≈ ${(t.value / 60).toFixed(1)} s`)));
-    } else out.push(h('p', { class: 'hint game-screen-about' }, 'No time found: the game does not count a byte of the ROM down while the logo shows.'));
-    if (logo.colours.length) {
-      out.push(h('div', { class: 'panel-title' }, 'Colours'));
-      for (const c of logo.colours) {
-        const own = c.at >= 0 && !c.shared;
-        const sw = h('input', { type: 'color', value: htmlOf(c.value), disabled: !own, class: 'game-colour' });
-        // (the 15-bit colour of the picker's 24 bits; written as a word)
-        sw.addEventListener('change', () => { const n = parseInt(sw.value.slice(1), 16); set(`colour $${hex(c.index)}`, c, ((n >> 19) & 31) | (((n >> 11) & 31) << 5) | (((n >> 3) & 31) << 10), 2); });
-        const why = c.at < 0 ? 'computed by the game'
-          : c.shared ? `not the logo's own: the game loads ${c.shared} other colours from the same word of the ROM (the white of its palettes' colour 1)` : '';
-        out.push(row(`Colour $${hex(c.index)}`, 'A colour the logo\'s pixels use (its entry in the sprite palettes)', sw, h('span', { class: 'hint game-field-note' }, why)));
-      }
-    }
-    if (logo.gfx) {
-      const g = logo.gfx, name = `GFX${hex(g.file)}`;
-      out.push(h('div', { class: 'panel-title' }, 'Graphics'),
-        row('File', 'The graphics file the game read on the way here whose tiles are the logo\'s', h('button', { onclick: () => this.app.showGfxFile(g.file) }, `${name} in the graphics workspace`)),
-        h('p', { class: 'hint game-screen-about' }, `The first tile is ${name}'s tile ${hex(g.tile)}.`));
-    }
-    return out;
   }
 
   // ---- a menu's text ----
@@ -496,7 +461,7 @@ export class GameView {
     this.zoom = Math.max(1, Math.min(6, Math.round(z)));
     this.canvas.style.width = `${W * this.zoom}px`;
     this.canvas.style.height = `${H * this.zoom}px`;
-    for (const c of [this.screenCanvas, this.menuCanvas]) {
+    for (const c of [this.screenCanvas, this.menuCanvas, this.presents.canvas]) {
       c.style.width = `${W * this.zoom}px`;
       c.style.height = `${224 * this.zoom}px`;
     }
@@ -504,6 +469,7 @@ export class GameView {
     this.zoomCtl?.update();
     this.surface.frames();
     this.menuSurface?.frames();
+    this.presents.zoomed();
     // (the picture starts after the scroller's padding)
     const pad = SCROLLER_PAD, at = (s: number, a: number) => (s + a - pad) / old * this.zoom + pad - a;
     if (sc && old !== this.zoom) { sc.scrollLeft = at(sc.scrollLeft, ax); sc.scrollTop = at(sc.scrollTop, ay); }
@@ -544,16 +510,20 @@ export class GameView {
     this.surface.frames();
   }
 
-  // the canvas's pixel y of a tilemap row (-1: none)
+  // The lines of the tilemap's first row above the screen's top, by layer 3's scroll as the game set it: with the
+  // game's scroll of 0 one, the scanline 0's, which a console does not show (ppu.ts renderLine) – every row is a line
+  // higher than its number times 8, and the screen's last line is the first of the row below the screen.
+  private titleUp(): number { return (this.pic?.l3Scroll.y ?? 0) & 7; }
+  // the canvas's pixel y of a tilemap row (the row below the screen: where it is drawn whole, under the gap)
   private cellY(row: number): number {
-    return row < TITLE_SHOWN_ROWS ? row * 8 : row === TITLE_ROWS - 1 ? TITLE_SHOWN_ROWS * 8 + GAP : -1;
+    return row < TITLE_SHOWN_ROWS ? row * 8 - this.titleUp() : TITLE_SHOWN_ROWS * 8 + GAP;
   }
 
   // the cell at canvas pixel (px, py): the screen's rows, the row below it under the gap
   private cellAt(px: number, py: number): { x: number; y: number } | null {
     const x = Math.floor(px / 8);
     if (x < 0 || x >= TITLE_COLS || py < 0) return null;
-    if (py < TITLE_SHOWN_ROWS * 8) return { x, y: Math.floor(py / 8) };
+    if (py < TITLE_SHOWN_ROWS * 8) return { x, y: Math.min(TITLE_ROWS - 1, Math.floor((py + this.titleUp()) / 8)) };
     const below = TITLE_SHOWN_ROWS * 8 + GAP;
     return py >= below && py < below + 8 ? { x, y: TITLE_ROWS - 1 } : null;
   }

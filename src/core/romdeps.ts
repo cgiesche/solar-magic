@@ -25,6 +25,10 @@
 // The title screen picture (its stripe image and the entry pointing to it) is drawn by the boot and written anew by
 // every level's load: the boot snapshot keeps its bytes apart from the boot's other reads (bootsnapshot.ts), and only a
 // result that shows the title screen counts them – painting it keeps what a level's load learned.
+// Nintendo Presents' picture (its slots' words, palette and tilemap, its slots' files as its patch uploads them, and
+// the screen's attributes: fades, time, sound, song) is shown by the boot and nothing of it is left in the machine on
+// the title screen: the boot records none of these reads (LevelEmulator.boot) – a change of the picture or of an
+// attribute keeps the boot snapshot and every result on top of it.
 
 import type { Rom } from './rom.ts';
 import type { Snes } from './snes.ts';
@@ -36,6 +40,7 @@ import { levelDataRanges } from './level.ts';
 import { KeptResults, type Validity } from './keptresults.ts';
 import { SHARED_PALETTES, SHARED_PAL_SIZE } from './sharedpal.ts';
 import { TITLE_STRIPE_PTR } from './titlepicture.ts';
+import { picturePlaces } from './presentspicture.ts';
 
 export const PAGE_SHIFT = 8;
 
@@ -92,6 +97,11 @@ const baseBytePages = perRomState((rom: Rom): Uint8Array => {
   // the pages a block in free space shares with the free space around it, which a save fills (code and tables
   // every level reads next to a level's data)
   for (const b of rom.scanRats()) { markPc(b.start, b.start + 1); markPc(b.start + 7 + b.size, b.start + 8 + b.size); }
+  // the page(s) Nintendo Presents' picture has its slots' words and its attributes in, among its patch's code, which
+  // every result runs (the boot): the boot leaves them out of its reads (LevelEmulator.boot), a file chosen for a
+  // slot or another time or sound drops nothing
+  const pic = picturePlaces(rom);
+  if (pic) for (const [a, b] of [pic.slots, ...pic.attributes]) markPc(a, b);
   const p = editorPatch(rom);
   if (!p) return pages;
   // (after the patch's check: where a level's sprite data lies needs its sprite bank table)

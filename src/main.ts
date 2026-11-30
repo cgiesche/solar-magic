@@ -461,7 +461,7 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
     const from = workspace;
     workspace = w;
     split.use(w);
-    if (from === 'ow') { app.overworldLeft(); app.refresh(); }
+    if (from === 'ow') { ow?.leave(); app.overworldLeft(); app.refresh(); }
     if (w === 'ow') {
       if (app.dirty) app.saveLevel(true);
       showOverworld();
@@ -535,7 +535,6 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
         ow.onNav = () => nav?.mark();
         ow.onEditGraphics = (map, progress) => void setWorkspace('gfx', { tab: 'pal', at: { submap: map, progress } });
         ow.onEditBorder = (map) => { gameBorder = map; void setWorkspace('game'); };
-        ow.onTestPlay = () => testOverworld();
       }
       owRight.replaceChildren(ow.side);
       showLayout(ow.bar, ow.left, ow.root, owRight);

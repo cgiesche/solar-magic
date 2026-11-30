@@ -88,9 +88,9 @@ const same = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.leng
     if (p.frame[i] === before.frame[i]) continue;
     changed++;
     const x = i % 256, y = Math.floor(i / 256);
-    if (x >> 3 !== 3 || y >> 3 !== 10) outside++;
+    if (x >> 3 !== 3 || (y + p.l3Scroll.y) >> 3 !== 10) outside++; // (layer 3's scroll: the screen's line y is the tilemap's y + 1)
   }
-  check(changed > 0 && !outside, `an edit before saving: its tile's pixels only (${changed}, ${outside} elsewhere)`);
+  check(changed > 0 && !outside, `an edit before saving: its tile's pixels only (${changed}, ${outside} elsewhere; layer 3's line ${p.l3Scroll.y} at the screen's top)`);
   check(same(titleTilemap(e), map), 'the emulator\'s title screen unchanged by it');
 }
 
