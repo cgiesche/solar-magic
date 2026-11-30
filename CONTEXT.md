@@ -388,7 +388,7 @@ _Avoid_: pool, thread
 **Watch**: records the bytes a view's drawing read; the view redraws only when one changed.
 _Avoid_: signature, subscription
 
-**Boot snapshot**: the machine at the title screen as booted, with the ROM bytes the boot read, kept by what a result leaves out of them (graphics file data, display data, the title screen picture). Every emulated result starts from it and counts the boot's reads its **shows** asks for; emulators on one ROM share it. Stale when a byte it read changed.
+**Boot snapshot**: the machine at the title screen as booted, with the ROM bytes the boot read, kept by what a result leaves out of them (graphics file data, display data, the title screen picture). Every emulated result starts from it and counts the boot's reads its **shows** asks for; emulators on one ROM share it. Stale when a byte it read changed. Nintendo Presents' picture is not among what it read: the boot shows it and nothing of it is left on the title screen, so a change of the picture (its timing aside) keeps the snapshot and every result.
 _Avoid_: base state, boot state (the machine alone), savestate
 
 **Shows**: what an emulated result says of itself, which decides the reads it counts – each counts the one before's and more: **behaviour** (no picture: code and tables), **picture**, **full picture**, **title screen**. A result names it; it sets no skip mask. A few results **leave out besides** bytes they name: the colours' values (where a level's colours come from), the overworld's data (the path kinds and the like), the tile data (the tilesets' pointers).

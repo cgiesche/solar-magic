@@ -62,7 +62,7 @@
 // and the time the game counts the screen is, frame for frame, the game's.
 
 import type { LevelEmulator } from './levelemu.ts';
-import type { Rom } from './rom.ts';
+import type { Rom, RomRange } from './rom.ts';
 import type { Snes, SnesState } from './snes.ts';
 import { snesToPc } from './rom.ts';
 import { applyPatch, type ApplyResult, type PatchSource } from './patchapply.ts';
@@ -361,13 +361,25 @@ export function bootFrames(rom: Rom): number {
 // the palette's SNES address; the tilemap is after it
 const own = (rom: Rom, d: number): number => rom.r24(d + D_OWN);
 
+// Where the picture is in the ROM ([start, end) ROM offsets; null: the patch is not there): its data – the slots'
+// words, and the palette with the tilemap after it – and the patch's code, from its routine at the screen's setup
+// to the data (the routine uploads the slots' files: LevelEmulator.boot knows the patch's reads of them by it).
+export interface PicturePlaces { slots: RomRange; own: RomRange; code: RomRange }
+export function picturePlaces(rom: Rom): PicturePlaces | null {
+  const d = findData(rom);
+  if (d === null) return null;
+  const slots = snesToPc(d + D_SLOTS), o = snesToPc(own(rom, d));
+  return { slots: [slots, slots + PICTURE_SLOTS * 2], own: [o, o + OWN_MAP + MAP_BYTES], code: [snesToPc(rom.r24(HOOK + 1)), snesToPc(d)] };
+}
+
 // Where the picture's data is in the ROM (1: its bytes; of the ROM's size): the slots, the palette and the tilemap.
-// What the game does on the screen but for the picture does not depend on them. (The timing is not of these: when
-// and how bright the game shows the screen depends on it.)
+// What the game does on the screen but for the picture does not depend on them, and nothing of them is left in the
+// machine on the title screen (tools/testpresentsboot.ts). (The timing is not of these: when and how bright the game
+// shows the screen depends on it.)
 export function pictureDataMask(rom: Rom): Uint8Array {
-  const mask = new Uint8Array(rom.data.length), d = data(rom), o = snesToPc(own(rom, d));
-  mask.fill(1, snesToPc(d + D_SLOTS), snesToPc(d + D_SLOTS) + PICTURE_SLOTS * 2);
-  mask.fill(1, o, o + OWN_MAP + MAP_BYTES);
+  const mask = new Uint8Array(rom.data.length), at = picturePlaces(rom) ?? missingPatch(PICTURE_PATCH_NAME);
+  mask.fill(1, at.slots[0], at.slots[1]);
+  mask.fill(1, at.own[0], at.own[1]);
   return mask;
 }
 
