@@ -3,7 +3,7 @@
 // number had; several files or a .zip at once, planned (new, replaced, unchanged) and applied as one edit.
 import { Rom } from '../src/core/rom.ts';
 import { RomEditSession } from '../src/core/romedit.ts';
-import { gfxEntry, VANILLA_GFX } from '../src/core/patches.ts';
+import { gfxEntry, VANILLA_GFX, GFX_FILES } from '../src/core/patches.ts';
 import { importGfxFile } from '../src/core/gfxfiles.ts';
 import { lz2Compress } from '../src/core/lz2.ts';
 import { savePackage, emptyParts } from '../src/core/pkgreg.ts';
@@ -11,6 +11,7 @@ import { gfxBinData, storeGfxBin, gfxBinName, parseGfxBinName, binFiles, planGfx
 import { gfxUserName as ownName, setGfxName, gfxLabel } from '../src/core/gfxnames.ts';
 import { zipSync, unzipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
+import { logoFile } from '../src/core/presentspicture.ts';
 import { editorImage } from './fixture.ts';
 
 let bad = 0;
@@ -104,17 +105,28 @@ const pattern = (n: number, seed: number) => { const d = new Uint8Array(n); for 
   check(parseGfxBinName('AllGFX.bin') === null && parseGfxBinName('ExGFX80.png') === null && parseGfxBinName('readme.txt') === null, 'no number, no .bin: not a GFX file');
 }
 
-// export all: Lunar Magic's folders; importing it back changes nothing
+// export all: Lunar Magic's folders; importing it back changes nothing. Every file the ROM has is in it:
+// the game's, the user's, and the one the editor made for Nintendo Presents' logo (#578) – a graphics
+// file like any other, which Lunar Magic would extract too.
 {
   const rom = fresh();
+  const before = [...Array(GFX_FILES).keys()].filter((n) => n >= VANILLA_GFX && gfxBinData(rom, n));
+  const logo = logoFile(rom);
+  check(logo !== null && before.length === 1 && before[0] === logo, 'a ROM as the editor opens it has one ExGFX file: the logo\'s');
   importGfxFile(rom, 0x80, pattern(0x1000, 3));
   setGfxName(rom, 0x80, 'Bush');
   const zip = unzipSync(exportAllGfx(rom));
   const names = Object.keys(zip);
+  const ex = names.filter((n) => n.startsWith('ExGraphics/')).sort();
   check(names.filter((n) => n.startsWith('Graphics/')).length === VANILLA_GFX && names.includes('Graphics/GFX00.bin') && names.includes('Graphics/GFX31.bin'), 'Graphics/GFX00.bin … GFX31.bin');
-  check(names.includes('ExGraphics/ExGFX80_Bush.bin') && names.length === VANILLA_GFX + 1, 'ExGraphics/ExGFX80_Bush.bin');
+  check(names.includes('ExGraphics/ExGFX80_Bush.bin') && same(zip['ExGraphics/ExGFX80_Bush.bin'], pattern(0x1000, 3)), 'ExGraphics/ExGFX80_Bush.bin');
+  const logoPath = `ExGraphics/${gfxBinName(rom, logo!)}`;
+  check(names.includes(logoPath) && same(zip[logoPath], gfxBinData(rom, logo!)), `${logoPath}: the logo's file is exported with the others`);
+  check(ex.length === before.length + 1 && names.length === VANILLA_GFX + ex.length, 'nothing else: the game\'s files and every ExGFX file the ROM has');
   const plan = planGfxBins(rom, binFiles('all.zip', exportAllGfx(rom)));
-  check(plan.length === VANILLA_GFX + 1 && plan.every((x) => x.status === 'unchanged'), 'the whole .zip back: all unchanged');
+  check(plan.length === names.length && plan.every((x) => x.status === 'unchanged'), 'the whole .zip back: all unchanged');
+  const was = rom.data.slice();
+  check(applyGfxBins(rom, plan) === 0 && same(rom.data, was), 'applied: nothing written');
 }
 
 // a bulk import: planned, then applied as one undo step
