@@ -37,6 +37,7 @@ import { reducePicture, reducedImage, placeImage, fewColours, REDUCE_W as W, RED
 import { snesColorToRGBA } from '../core/gfx.ts';
 import { gfxName } from './gfx/map16tab.ts';
 import { htmlOf } from './coloredit.ts';
+import { imagePixels } from './imagepixels.ts';
 
 // the image files asked for (the browser reads others too: what it reads is taken)
 export const PICTURE_IMAGE_ACCEPT = '.png,.gif,.bmp,.webp,.jpg,.jpeg,image/png';
@@ -54,17 +55,6 @@ const percent = (scale: number) => `${scale >= 0.1 ? Math.round(scale * 100) : (
 export interface PictureImportHost {
   app: App;
   emu: LevelEmulator;
-}
-
-// the file's pixels as the file has them: no colour profile applied, alpha not multiplied in
-async function imagePixels(file: File): Promise<{ rgba: Uint8ClampedArray; w: number; h: number }> {
-  const bmp = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  const c = document.createElement('canvas');
-  c.width = bmp.width; c.height = bmp.height;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(bmp, 0, 0);
-  bmp.close();
-  return { rgba: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
 }
 
 // The dialog for `file`. Says in a toast why there is none: not an image.
