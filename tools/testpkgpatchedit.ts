@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { Rom } from '../src/core/rom.ts';
+import { Rom, snesToPc } from '../src/core/rom.ts';
 import { loadAsar } from '../src/core/asar.ts';
 import { RomHistory } from '../src/core/romhistory.ts';
 import { inspectUpload, installPackage, editPackagePatchFile, reapplyPackagePatch, packageFiles, type ReadyPreview } from '../src/core/packages.ts';
@@ -45,10 +45,14 @@ const pkgRegs = (d: Uint8Array) => new Rom(d.slice()).scanRats().filter((r) => [
 // The patch's free-space block is where there was room when it was applied: a fresh install puts it behind the
 // editor's blocks (the patch registry still in the hole before them), a reapply into that hole (the registry has
 // grown out of it and the package's record does not fill it). So the two ROMs are compared with the patch's
-// blocks matched up (romDiffMoved): the same block, the same hijacks, each pointing into it where it is
+// blocks matched up (romDiffMoved): the same block, the same hijacks, each pointing into it where it is. The
+// block of the bytes its hijacks replaced (the backup) is matched up the same way: it too is where there was room
+// – since the Nintendo Presents picture's patch grew by its sound, the fresh install's and the reapply's are at
+// two places as well (first fit; the same blocks in both ROMs, none left behind).
+const blocksOf = (rom: Rom) => { const p = patchOf(rom), rats = rom.scanRats(); return [...p.own, ...p.backup.map((s) => rats.find((r) => { const pc = snesToPc(s); return pc >= r.start && pc < r.start + 8 + r.size; })?.start ?? -1)]; };
 const same = (a: Rom, b: Rom) => {
-  const regs = [...pkgRegs(a.data), ...pkgRegs(b.data)], oa = patchOf(a).own, ob = patchOf(b).own;
-  if (oa.length !== ob.length) return Infinity;
+  const regs = [...pkgRegs(a.data), ...pkgRegs(b.data)], oa = blocksOf(a), ob = blocksOf(b);
+  if (oa.length !== ob.length || oa.includes(-1) || ob.includes(-1)) return Infinity;
   return romDiffMoved(a.data, b.data, oa.map((o, k) => [o, ob[k]]), (i) => regs.some(([s, e]) => i >= s && i < e));
 };
 

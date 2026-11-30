@@ -658,17 +658,26 @@ them at 0. With no fades and the game's time, every frame's brightness, the time
 the title screen after it are as without the patch – a ROM begins so –; with fades the game mode lasts fade in + time + 38 + fade out − 1
 frames (the fade out's first frame is the load's last) and the title screen is the same machine still.
 
-**Sound.** The game asks its sound driver for a sound effect in its setup of the screen (`$0093C0`:
-`LDA #$01 : STA $1DFC`, its coin): a number in one of the driver's ports in RAM, which the NMI sends the driver when
-the screen comes. The patch leaves that code alone – AddmusicK rewrites it. Its data has the picture's sound, two
-bytes: a port (0: the game's sound; else 1, 2 or 4 for `$1DF9`, `$1DFA`, `$1DFC`) and a number (0: none). With a
-port, the first hook – which runs after the game's code and before that NMI – clears the three ports and writes the
-number to the picture's: the game's sound is not played, the picture's is, or none. With the game's sound the patch
-does nothing there, and the ROM plays what its code asks for. Emulated (`tools/testpresentspicture.ts`): the driver
-is sent the picture's number in its port and nothing in the others, the screen, its time and the title screen after
-it are the same; so too beside a patch of the game's code at `$0093C0`. The sound's bytes are, as the timing's, not
-among the picture's own. On the page the screen is played with the sound unit emulated (`src/core/apu.ts`): what
-sounds is what the ROM's driver makes of the number.
+**Sound.** The game asks its sound driver for a sound in its setup of the screen (`$0093C0`:
+`LDA #$01 : STA $1DFC`, its coin, a sound effect): a number in one of the driver's four ports in RAM (`$1DF9`,
+`$1DFA`, `$1DFC`: sound effects; `$1DFB`: the song), which the NMI sends the driver when the screen comes. AddmusicK
+rewrites that code to `LDA #$1E : STA $1DFB`: there the coin is a song, and sound effects are played with the samples
+a song has loaded – without a song on this screen they are silent. The patch leaves the code alone. Its data has the
+picture's sound in four bytes, the song and the sound effect apart:
+
+| | |
+|---|---|
+| Sound effect | a port (0: the game's; else 1, 2 or 4 for `$1DF9`, `$1DFA`, `$1DFC`) and a number (0: none). With a port, the three sound effect ports are cleared and the number written to the picture's |
+| Song | whether it is the picture's (0: the game's) and a number (0: none), written to `$1DFB` |
+
+The first hook does this – after the game's code, before that NMI. With "the game's" of both the patch does nothing
+there and the ROM plays what its code asks for, whatever a sound driver made of it. What that is the editor learns
+by emulation (`gameSound`: the numbers the game's code – not the patch's – writes to the ports before the screen
+shows). Emulated (`tools/testpresentspicture.ts`): the driver is sent the picture's numbers and nothing else, the
+screen, its time and the title screen after it are the same; with a song inserted by AddmusicK, listened to with the
+sound unit emulated, no song is silence, a song of the music project sounds, and a sound effect sounds with a song
+only. The sound's bytes are, as the timing's, not among the picture's own. On the page the screen is played with the
+sound unit emulated (`src/core/apu.ts`): what sounds is what the ROM's driver makes of the numbers.
 
 The time ends at a minute because the
 editor's emulator boots through the screen for every look at the game: its boot, the overworld's reset and a save's

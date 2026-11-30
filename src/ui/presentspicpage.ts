@@ -12,8 +12,8 @@
 //   to the file in the graphics workspace – where the logo's tiles are drawn.
 // - The timing (CONTEXT.md "Timing"): the fade in, the time and the fade out in frames, with the seconds beside, and
 //   the game's own again.
-// - The sound (CONTEXT.md "Sound"): the game's own, none, or a sound effect of one of the sound driver's ports by its
-//   number; heard where the screen is played.
+// - The sound (CONTEXT.md "Sound"): a song and a sound effect, each the game's own, none, or one by its number (the
+//   sound effect's in one of the sound driver's ports); heard where the screen is played.
 // - "Reset to the game's logo": the picture the ROM began with again, one ROM edit.
 //
 // The picture shown is the emulated game's: the machine that shows the screen, with the ROM's picture put (while a
@@ -22,12 +22,12 @@
 
 import type { App } from './app.ts';
 import { h, toast, modal, checkbox, select } from './dom.ts';
-import { loadMusicProject } from '../core/music.ts';
+import { loadMusicProject, romSongs, hasAmk, type MusicProject } from '../core/music.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
 import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, sameSound, SOUND_PORTS, MAX_SOUND, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
-  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PresentsSound } from '../core/presentspicture.ts';
-import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
+  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PresentsSound, type PresentsSong, type SoundPort, type GameSound } from '../core/presentspicture.ts';
+import { keptGameColours, keptGameSound, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
   pictureFiles, pictureFilesLeft, resetToLogo, type PictureView, type PictureBrush, type PictureFilesLeft } from '../core/presentsedit.ts';
 import { gameScreenKind } from '../core/pregame.ts';
 import { GFX_NONE, GFX_FILES, freeGfx, gfxHex } from '../core/patches.ts';
@@ -277,29 +277,48 @@ export class PictureEditor {
     ];
   }
 
-  // The sound: whose it is – the game's, none, or one of the sound driver's ports –, and for a port the sound
-  // effect's number (hex); a change is one ROM edit, after which the game is run to the screen again.
+  // The sound: the song and the sound effect asked of the sound driver as the screen comes – each the game's, none
+  // or a number (hex; the sound effect's in one of the driver's ports). A change is one ROM edit, after which the game
+  // is run to the screen again. What "the game's" is, the emulated game says (keptGameSound).
   private soundFields(pic: PresentsPicture): HTMLElement[] {
-    const snd = pic.sound, hx = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
-    const say = (s: PresentsSound) => (s === 'game' ? 'the game\'s sound' : s === 'none' ? 'no sound' : `sound $${s.port} ${hx(s.num)}`);
-    const set = (s: PresentsSound) => { if (!sameSound(s, snd)) this.edit(say(s), (p) => { p.sound = s; }); };
-    const kinds: PresentsSound[] = ['game', 'none', ...SOUND_PORTS.map((port) => ({ port, num: typeof snd === 'string' ? 1 : snd.num }))];
-    const now = typeof snd === 'string' ? kinds.indexOf(snd) : 2 + SOUND_PORTS.indexOf(snd.port);
-    const which = select(kinds.map((k, i) => [i, k === 'game' ? 'The game\'s' : k === 'none' ? 'None' : `Port $${k.port}`]), now, (i) => set(kinds[i]));
-    const out: HTMLElement[] = [h('div', { class: 'prop game-field', title: 'The sound effect the game asks its sound driver for as the screen comes: the game\'s own (its coin, or what a patch made of it), none, or one by its port and number' }, h('label', null, 'Sound'), which)];
-    if (typeof snd !== 'string') {
-      const inp = h('input', { type: 'text', value: hx(snd.num), class: 'game-num mono', maxlength: 2, spellcheck: false });
+    const rom = this.host.app.rom, hx = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+    let proj: MusicProject | null = null, asks: GameSound = { song: null, sound: null };
+    try { proj = loadMusicProject(rom); } catch { /* no names */ }
+    try { if (this.emu) asks = keptGameSound(this.emu); } catch { /* not said: "the game's" without what it is */ }
+    const songs = romSongs(rom, proj), amk = hasAmk(rom);
+    const songName = (n: number) => { const x = amk ? songs.find((o) => o.num === n)?.name : undefined; return x ? ` “${x}”` : ''; };
+    const sfxName = (x: { port: SoundPort; num: number }) => { const n = proj?.sfx.find((o) => o.bank === x.port && o.num === x.num)?.name; return n ? ` “${n}”` : ''; };
+    const number = (value: number, title: string, set: (v: number) => void, name: string): HTMLElement => {
+      const inp = h('input', { type: 'text', value: hx(value), class: 'game-num mono', maxlength: 2, spellcheck: false });
       inp.addEventListener('change', () => {
         const v = /^[0-9a-f]{1,2}$/i.test(inp.value.trim()) ? parseInt(inp.value.trim(), 16) : 0;
-        if (v >= 1 && v <= MAX_SOUND) set({ port: snd.port, num: v }); else inp.value = hx(snd.num);
+        if (v >= 1 && v <= MAX_SOUND) { if (v !== value) set(v); } else inp.value = hx(value);
       });
-      // (a sound effect of the music project with this number: its name)
-      let name = '';
-      try { name = loadMusicProject(this.host.app.rom)?.sfx.find((x) => x.bank === snd.port && x.num === snd.num)?.name ?? ''; } catch { /* no names */ }
-      out.push(h('div', { class: 'prop game-field', title: `The sound effect's number in port $${snd.port} (hex, 01–${hx(MAX_SOUND)})` }, h('label', null, 'Number'), inp, name ? h('span', { class: 'hint' }, name) : null));
-    }
-    out.push(this.about(typeof snd === 'string' ? 'The sound effect played as the screen comes. “Play” above plays the screen with it.'
-      : 'Which numbers a port has is the sound driver\'s: the game\'s own sound effects, with AddmusicK also the music project\'s. A number the driver does not have plays nothing or something else. “Play” above plays the screen with it.'));
+      return h('div', { class: 'prop game-field', title }, h('label', null, 'Number'), inp, name ? h('span', { class: 'hint' }, name.trim()) : null);
+    };
+    const out: HTMLElement[] = [];
+
+    // the song
+    const song = pic.song, setSong = (v: PresentsSong) => { if (v !== song) this.edit(v === 'game' ? 'the game\'s song' : v === 'none' ? 'no song' : `song ${hx(v)}`, (p) => { p.song = v; }); };
+    const songKinds: PresentsSong[] = ['game', 'none', typeof song === 'number' ? song : asks.song ?? 1];
+    out.push(h('div', { class: 'prop game-field', title: 'The song the game asks its sound driver for as the screen comes: the game\'s own (what its code asks for), none, or one by its number' }, h('label', null, 'Song'),
+      select([[0, `The game's (${asks.song === null ? 'none' : `${hx(asks.song)}${songName(asks.song)}`})`], [1, 'None'], [2, 'Number']], typeof song === 'number' ? 2 : songKinds.indexOf(song), (i) => setSong(songKinds[i]))));
+    if (typeof song === 'number') out.push(number(song, `The song's number (hex, 01–${hx(MAX_SOUND)})`, setSong, songName(song)));
+
+    // the sound effect
+    const snd = pic.sound, say = (x: PresentsSound) => (x === 'game' ? 'the game\'s sound effect' : x === 'none' ? 'no sound effect' : `sound effect $${x.port} ${hx(x.num)}`);
+    const setSound = (x: PresentsSound) => { if (!sameSound(x, snd)) this.edit(say(x), (p) => { p.sound = x; }); };
+    const kinds: PresentsSound[] = ['game', 'none', ...SOUND_PORTS.map((port) => ({ port, num: typeof snd === 'string' ? 1 : snd.num }))];
+    out.push(h('div', { class: 'prop game-field', title: 'The sound effect the game asks its sound driver for as the screen comes: the game\'s own (what its code asks for), none, or one by its port and number' }, h('label', null, 'Sound effect'),
+      select(kinds.map((k, i) => [i, k === 'game' ? `The game's (${asks.sound ? `$${asks.sound.port} ${hx(asks.sound.num)}` : 'none'})` : k === 'none' ? 'None' : `Port $${k.port}`]),
+        typeof snd === 'string' ? kinds.indexOf(snd) : 2 + SOUND_PORTS.indexOf(snd.port), (i) => setSound(kinds[i]))));
+    if (typeof snd !== 'string') out.push(number(snd.num, `The sound effect's number in port $${snd.port} (hex, 01–${hx(MAX_SOUND)})`, (v) => setSound({ port: snd.port, num: v }), sfxName(snd)));
+
+    // (AddmusicK's sound effects are played with the samples a song loaded: found by listening to the emulated game)
+    const hasSong = song === 'game' ? asks.song !== null : song !== 'none', hasSound = snd === 'game' ? asks.sound !== null : snd !== 'none';
+    if (amk && hasSound && !hasSong) out.push(this.about('With AddmusicK a sound effect is played with the samples a song has loaded. Without a song on this screen it is silent: choose a song too – the game\'s, or one of your own.'));
+    out.push(this.about(amk ? 'What the sound driver is asked for as the screen comes. With AddmusicK the game\'s sound is a song – its coin\'s notes – and no sound effect. “Play” above plays the screen with its sound.'
+      : 'What the sound driver is asked for as the screen comes: in the game its coin, a sound effect. Which numbers there are is the sound driver\'s. “Play” above plays the screen with its sound.'));
     return out;
   }
 

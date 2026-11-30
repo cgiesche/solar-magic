@@ -11,7 +11,7 @@ import type { SnesState } from './snes.ts';
 import type { LeftOut } from './bootsnapshot.ts';
 import { PPU } from './ppu.ts';
 import { holds, type RomReads } from './romdeps.ts';
-import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
+import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, gameSound, type GameSound, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
   PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS, SLOT_TILES, type PresentsPicture } from './presentspicture.ts';
 import { reducedFiles, WORD, type Reduced } from './picturereduce.ts';
 import { GFX_NONE, VANILLA_GFX, freeGfx } from './patches.ts';
@@ -33,6 +33,16 @@ export function keptGameColours(emu: LevelEmulator): number[] {
   if (had && holds(emu.rom, had)) return had.result;
   const r = emu.record('behaviour', () => gameColours(emu), { base: null, leavesOut: PICTURE_DATA });
   kept.set(emu, { gen: r.gen, reads: r.reads, result: r.result });
+  return r.result;
+}
+
+// What the game's own code asks its sound driver for on the screen (gameSound), kept the same way.
+const keptSound = new WeakMap<LevelEmulator, { gen: number; reads: RomReads; result: GameSound }>();
+export function keptGameSound(emu: LevelEmulator): GameSound {
+  const had = keptSound.get(emu);
+  if (had && holds(emu.rom, had)) return had.result;
+  const r = emu.record('behaviour', () => gameSound(emu), { base: null, leavesOut: PICTURE_DATA });
+  keptSound.set(emu, { gen: r.gen, reads: r.reads, result: r.result });
   return r.result;
 }
 

@@ -19,10 +19,13 @@ import { decodeTile } from '../src/core/gfx.ts';
 import { reachScreens } from '../src/core/pregame.ts';
 import { drive } from '../src/core/drive.ts';
 import { gamePictureOf } from '../src/core/presents.ts';
-import { sameSound, type PresentsSound, emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, putPicture, slotPainted, slotsLoaded, fitsPictureSlot, pictureTile,
+import { sameSound, gameSound, type PresentsSound, type PresentsSong, emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, putPicture, slotPainted, slotsLoaded, fitsPictureSlot, pictureTile,
   fadeInBrightness, fadeOutBrightness, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { GFX_NONE } from '../src/core/patches.ts';
 import { editorImage, cleanImage } from './fixture.ts';
+import { testSongZip } from './testsong.ts';
+import { emptyMusicProject, songsFromZip, addSongs, saveMusicProject } from '../src/core/music.ts';
+import { Apu, loadApu } from '../src/core/apu.ts';
 
 let bad = 0;
 const check = (ok: boolean, what: string) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) bad++; };
@@ -421,6 +424,59 @@ for (const [name, asm] of [
   writePicture(rom, pic);
   const r = run(rom), sfx = r.ports.split(' ').map((f) => f.split('.'));
   check(sfx.some((f) => f[0] === '5') && sfx.every((f) => f[3] === '0'), 'beside a patch of the sound\'s code at $0093C0: the picture\'s sound is sent, the game\'s is not');
+}
+
+// the song: the game's to begin with (the clean game asks for none); a number or none in its place
+{
+  const rom = fresh(), at = rom.data.slice(), emu = new LevelEmulator(rom);
+  const asks = gameSound(emu);
+  check(asks.song === null && asks.sound?.port === '1DFC' && asks.sound.num === 1, `the game's own code asks for no song and the sound effect $${asks.sound?.port} ${asks.sound?.num}`);
+  const songs = (r: Run) => [...new Set(r.ports.split(' ').map((f) => f.split('.')[2]).filter((v) => v !== '0'))].join(',');
+  for (const [song, want] of [[0x12, '18'], ['none', ''], ['game', '']] as [PresentsSong, string][]) {
+    const pic = presentsPicture(rom);
+    pic.song = song;
+    writePicture(rom, pic);
+    const r = run(rom);
+    check(presentsPicture(rom).song === song && songs(r) === want && r.sound.includes(`${RAM.sfxRequest.toString(16)}=1`), `song ${song}: read back, the driver is sent the song “${songs(r)}” and the game's sound effect`);
+  }
+  check(same(rom.data, at), 'the game\'s song again: the ROM as it was');
+  const g = gameSound(new LevelEmulator(rom)), pic = presentsPicture(rom);
+  pic.sound = { port: '1DF9', num: 7 }; pic.song = 0x12;
+  writePicture(rom, pic);
+  const own = gameSound(new LevelEmulator(rom));
+  check(own.song === g.song && own.sound?.port === '1DFC' && own.sound.num === 1, 'with a song and a sound effect of the picture\'s own, the game\'s own code is still seen to ask for its own');
+  let refused = false;
+  try { writePicture(rom, { ...pic, song: 0x100 }); } catch { refused = true; }
+  check(refused, 'a song 100 is refused');
+}
+// With AddmusicK (a song inserted): the game's sound is a song (AddmusicK rewrites the code at $0093C0) and no sound
+// effect; the picture's song takes its place, none is silence – heard with the sound unit emulated
+{
+  await loadApu();
+  const rom = fresh(), p = emptyMusicProject();
+  const [mine] = addSongs(p, songsFromZip('Square Test.zip', testSongZip()));
+  const ins = await saveMusicProject(rom, p);
+  const asks = gameSound(new LevelEmulator(rom));
+  check(ins.ok && asks.song !== null && asks.sound === null, `with AddmusicK the game's own code asks for a song (${asks.song?.toString(16)}) and no sound effect`);
+  // the loudest sample and the songs asked for, from power-on until the screen is left
+  const heard = (song: PresentsSong, sound: PresentsSound) => {
+    const pic = presentsPicture(rom);
+    pic.song = song; pic.sound = sound;
+    writePicture(rom, pic);
+    const s = new Snes(rom.data), w = s.wram;
+    s.apu = new Apu();
+    s.powerOn();
+    let peak = 0;
+    for (let f = 0; f < 900 && w[RAM.gameMode] <= GM.presents; f++) {
+      s.runFrame();
+      if (s.audio) for (const v of s.audio) peak = Math.max(peak, Math.abs(v));
+    }
+    return peak;
+  };
+  const game = heard('game', 'game'), none = heard('none', 'game'), own = heard(mine.num, 'none'), sfx = heard('none', { port: '1DFC', num: 1 }), both = heard('game', { port: '1DFC', num: 1 });
+  check(game > 500 && none === 0, `with AddmusicK: the game's song sounds (peak ${game}), no song is silence (${none})`);
+  check(own > 500, `with AddmusicK: a song of the music project in its place sounds (peak ${own})`);
+  check(sfx < 200 && both > game, `with AddmusicK: a sound effect without a song is as good as silent (peak ${sfx}), with the game's song it sounds (${both})`);
 }
 
 if (bad) { console.log(`${bad} FAILED`); process.exit(1); }
