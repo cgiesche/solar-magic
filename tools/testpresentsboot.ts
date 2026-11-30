@@ -5,16 +5,19 @@
 //   three, six slots; with each of the seven slots loaded it comes a frame later, the game's state the same
 // - a stroke, a colour, a file chosen for a slot, a pixel drawn in a slot's file, a whole other picture: the boot
 //   snapshot holds, and every result kept on top of it, whatever it shows
-// - the timing is the boot's: changed, the snapshot is stale
+// - the timing and the sound are not the boot's either: the machine on the title screen is the same with any of them
+//   but for its clock (the frames the screen took), the snapshot holds and every result kept on top of it; so the
+//   overworld's emulator's own way to the title screen
 // - a file of a slot that the title screen's level has in a slot too is read by the title screen's load: a pixel
 //   drawn in it makes the snapshot stale, as with any file the title screen shows
 import { Rom } from '../src/core/rom.ts';
 import { LevelEmulator, titleScreenLevel } from '../src/core/levelemu.ts';
-import { holds } from '../src/core/romdeps.ts';
+import { holds, record } from '../src/core/romdeps.ts';
+import { OverworldEmulator } from '../src/core/overworld.ts';
 import type { Shows } from '../src/core/bootsnapshot.ts';
 import type { SnesState } from '../src/core/snes.ts';
 import { emptyPicture, presentsPicture, writePicture, pictureTile, picturePlaces, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_SLOTS, SLOT_BYTES, SLOT_TILES,
-  type PresentsPicture } from '../src/core/presentspicture.ts';
+  SOUND_PORTS, MAX_TIME, MAX_FADE, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { changePicture } from '../src/core/presentsedit.ts';
 import { importGfxFile, gfxBytes } from '../src/core/gfxfiles.ts';
 import { assignSlot } from '../src/core/gfxslots.ts';
@@ -24,6 +27,7 @@ let bad = 0;
 const check = (ok: boolean, what: string) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) bad++; };
 const base = await editorImage();
 const CELLS = PICTURE_COLS * PICTURE_ROWS;
+const CLOCK_PARTS = ['frame', 'lineAt', 'cpu.cycles']; // a machine's clock
 
 // the parts of two machines that differ
 function differing(a: SnesState, b: SnesState): string[] {
@@ -72,6 +76,31 @@ const first = new LevelEmulator(new Rom(base.slice())).bootState();
     `files in all ${PICTURE_SLOTS} slots: a frame later (${first.frame} → ${st.frame}), at the same place in the frame, the machine else the same${d.length ? ` – differing: ${d.join(', ')}` : ''}`);
 }
 
+// ---- the machine on the title screen with any timing and sound ----
+// the screen's attributes changed: the machine's clock is other frames on (the screen's), at the same place in its
+// frame; everything else is the same
+const ATTRIBUTES: [string, (p: PresentsPicture) => void][] = [
+  ['a longer time', (p) => { p.time += 30; }],
+  ['the shortest time', (p) => { p.time = 1; }],
+  ['the longest time and fades', (p) => { p.time = MAX_TIME; p.fadeIn = p.fadeOut = MAX_FADE; }],
+  ['a fade in', (p) => { p.fadeIn = 20; }],
+  ['a fade out', (p) => { p.fadeOut = 7; }],
+  ['no sound effect', (p) => { p.sound = 'none'; }],
+  ...SOUND_PORTS.map((port, k): [string, (p: PresentsPicture) => void] => [`a sound effect of port ${port}`, (p) => { p.sound = { port, num: 5 + k }; }]),
+  ['no song', (p) => { p.song = 'none'; }],
+  ['a song and a sound effect', (p) => { p.song = 3; p.sound = { port: '1DFC', num: 0x29 }; }],
+];
+{
+  const CLOCK = CLOCK_PARTS, inFrame = (s: SnesState) => (s.lineAt as number) - (s['cpu.cycles'] as number);
+  for (const [name, change] of ATTRIBUTES) {
+    const rom = new Rom(base.slice());
+    changePicture(rom, change);
+    const st = new LevelEmulator(rom).bootState(), d = differing(first, st);
+    check(d.every((k) => CLOCK.includes(k)) && inFrame(st) === inFrame(first),
+      `${name}: the machine on the title screen is the same but for its clock (frame ${first.frame} → ${st.frame}, at the same place in the frame)${d.some((k) => !CLOCK.includes(k)) ? ` – differing: ${d.join(', ')}` : ''}`);
+  }
+}
+
 // ---- a change of the picture keeps the boot snapshot and what is kept on top of it ----
 const SHOWS: Shows[] = ['behaviour', 'picture', 'full picture', 'title screen'];
 const EDITS: [string, (rom: Rom) => void][] = [
@@ -80,6 +109,7 @@ const EDITS: [string, (rom: Rom) => void][] = [
   ['a pixel drawn in a slot\'s file', (rom) => { const n = presentsPicture(rom).slots[0], d = gfxBytes(rom, n)!.data; d[40] ^= 0xff; importGfxFile(rom, n, d); }],
   ['a file chosen for another slot', (rom) => { changePicture(rom, (p) => { p.slots[2] = p.slots[0]; p.tilemap[41] = pictureTile(2, 5); }); }],
   ['a whole other picture, of new files in six slots', (rom) => { writePicture(rom, picture(rom, 6, 4)); }],
+  ...ATTRIBUTES.map(([name, change]): [string, (rom: Rom) => void] => [name, (rom) => { changePicture(rom, change); }]),
 ];
 for (const [name, edit] of EDITS) {
   const rom = new Rom(base.slice()), emu = new LevelEmulator(rom), snap = emu.bootSnapshot();
@@ -90,18 +120,20 @@ for (const [name, edit] of EDITS) {
   const kept = SHOWS.filter((_, k) => holds(rom, results[k]));
   check(changed && snap.holds(rom.data) && emu.bootSnapshot() === snap, `${name}: the boot snapshot holds, nothing is booted again`);
   check(kept.length === SHOWS.length, `${name}: a level's load kept as ${SHOWS.join(', ')} still holds (${kept.length} of ${SHOWS.length})`);
-  check(differing(snap.state, new LevelEmulator(new Rom(rom.data.slice())).bootState()).length === 0, `${name}: booted anew on that ROM, the machine is the kept one`);
+  const anew = differing(snap.state, new LevelEmulator(new Rom(rom.data.slice())).bootState());
+  check(anew.every((k) => CLOCK_PARTS.includes(k)), `${name}: booted anew on that ROM, the machine is the kept one${anew.length ? ' but for its clock' : ''}`);
+}
+// the overworld's emulator runs to the title screen itself: the same there
+for (const [name, edit] of EDITS) {
+  const rom = new Rom(base.slice()), ow = new OverworldEmulator(rom);
+  const r = record(rom, () => ow.load(0, 0), { cpu: ow.snes }), title = ow.titleState;
+  edit(rom);
+  check(holds(rom, r), `${name}: the overworld loaded still holds`);
+  ow.load(0, 0);
+  check(ow.titleState === title, `${name}: the overworld's emulator does not run to the title screen again`);
 }
 
 // ---- what the boot does depend on ----
-{
-  // the timing: when the game goes on
-  const rom = new Rom(base.slice()), emu = new LevelEmulator(rom), snap = emu.bootSnapshot();
-  const r = emu.record('behaviour', () => emu.load(0x105));
-  changePicture(rom, (p) => { p.time += 30; });
-  check(!snap.holds(rom.data) && !holds(rom, r), 'the picture\'s time changed: the snapshot is stale and a level\'s load is dropped (the timing is the boot\'s)');
-  check(emu.bootSnapshot() !== snap, 'booted again');
-}
 {
   // a slot's file that the title screen's level shows too: the title screen's load reads it
   const rom = new Rom(base.slice()), title = titleScreenLevel(rom);

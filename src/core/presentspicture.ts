@@ -401,30 +401,52 @@ const data = (rom: Rom): number => findData(rom) ?? missingPatch(PICTURE_PATCH_N
 // The frames to give the game from power-on or reset to its title screen: the clean game's way with room to spare,
 // and the frames the picture's timing keeps it on Nintendo Presents. (Asked of a ROM without the patch too: the
 // clean game, booted while the patches are installed.)
+// (What it reads is not recorded: the frames given are a limit, no result depends on them.)
 const BOOT_FRAMES = 2000;
 export function bootFrames(rom: Rom): number {
-  const d = findData(rom);
-  return BOOT_FRAMES + (d === null ? 0 : rom.r8(d + D_FADE_IN) + rom.r16(d + D_TIME) + rom.r8(d + D_FADE_OUT));
+  const reads = rom.reads;
+  rom.reads = null;
+  try {
+    const d = findData(rom);
+    return BOOT_FRAMES + (d === null ? 0 : rom.r8(d + D_FADE_IN) + rom.r16(d + D_TIME) + rom.r8(d + D_FADE_OUT));
+  } finally { rom.reads = reads; }
 }
 
 // the palette's SNES address; the tilemap is after it
 const own = (rom: Rom, d: number): number => rom.r24(d + D_OWN);
 
 // Where the picture is in the ROM ([start, end) ROM offsets; null: the patch is not there): its data – the slots'
-// words, and the palette with the tilemap after it – and the patch's code, from its routine at the screen's setup
-// to the data (the routine uploads the slots' files: LevelEmulator.boot knows the patch's reads of them by it).
-export interface PicturePlaces { slots: RomRange; own: RomRange; code: RomRange }
+// words, the palette with the tilemap after it, and the screen's attributes (the fades and the time; the sound and
+// the song) – and the patch's code, from its routine at the screen's setup to the data (the routine uploads the
+// slots' files: LevelEmulator.boot knows the patch's reads of them by it).
+export interface PicturePlaces { slots: RomRange; own: RomRange; attributes: RomRange[]; code: RomRange }
 export function picturePlaces(rom: Rom): PicturePlaces | null {
   const d = findData(rom);
   if (d === null) return null;
-  const slots = snesToPc(d + D_SLOTS), o = snesToPc(own(rom, d));
-  return { slots: [slots, slots + PICTURE_SLOTS * 2], own: [o, o + OWN_MAP + MAP_BYTES], code: [snesToPc(rom.r24(HOOK + 1)), snesToPc(d)] };
+  const slots = snesToPc(d + D_SLOTS), o = snesToPc(own(rom, d)), at = snesToPc(d);
+  return { slots: [slots, slots + PICTURE_SLOTS * 2], own: [o, o + OWN_MAP + MAP_BYTES],
+    attributes: [[at + D_FADE_IN, at + D_GAME], [at + D_SOUND_PORT, at + D_SONG + 1]], code: [snesToPc(rom.r24(HOOK + 1)), at] };
+}
+
+// The picture's bytes the game reads on its way from power-on to the title screen and of which nothing is left in
+// the machine there ([start, end) ROM offsets; none: the patch is not there): the slots' words, the palette and the
+// tilemap, and the screen's attributes. The machine on the title screen is the same with any of them, but for its
+// clock – the frames the screen took – (tools/testpresentsboot.ts): a run to the title screen that other results
+// start from leaves their reads out (LevelEmulator.boot, OverworldEmulator.load).
+export function pictureBootRanges(rom: Rom): RomRange[] {
+  const reads = rom.reads;
+  rom.reads = null;
+  try {
+    const at = picturePlaces(rom);
+    return at ? [at.slots, at.own, ...at.attributes] : [];
+  } finally { rom.reads = reads; }
 }
 
 // Where the picture's data is in the ROM (1: its bytes; of the ROM's size): the slots, the palette and the tilemap.
 // What the game does on the screen but for the picture does not depend on them, and nothing of them is left in the
-// machine on the title screen (tools/testpresentsboot.ts). (The timing is not of these: when and how bright the game
-// shows the screen depends on it.)
+// machine on the title screen (tools/testpresentsboot.ts). (The attributes are not of these: when and how bright the
+// game shows the screen and what it asks the sound driver for depends on them – the screen itself is run again with
+// them changed; what starts from the title screen is not, pictureBootRanges.)
 export function pictureDataMask(rom: Rom): Uint8Array {
   const mask = new Uint8Array(rom.data.length), at = picturePlaces(rom) ?? missingPatch(PICTURE_PATCH_NAME);
   mask.fill(1, at.slots[0], at.slots[1]);

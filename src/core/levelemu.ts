@@ -17,7 +17,7 @@ import { findSpriteTables, spriteTablesHold } from './spritetables.ts';
 import { applyTriggers, type TriggerView } from './extrigger.ts';
 import { inputHash, levelInput } from './inputs.ts';
 import { driveOn } from './drive.ts';
-import { bootFrames, picturePlaces } from './presentspicture.ts';
+import { bootFrames, picturePlaces, pictureBootRanges } from './presentspicture.ts';
 import { GM, RAM, SPR, MAP_BASE, MAP_SIZE, MAP_HI, CDM16_FLAGS, MUSIC_FADE, getS16, set16, setSpritePos, freezeActors } from './ram.ts';
 
 export const OV_L1 = 0x0000; // overlay offsets
@@ -164,7 +164,9 @@ export class LevelEmulator {
   // and tilemap, and not what the patch's own code reads of the graphics files and their pointers to upload the
   // slots' files (the reads made while the CPU is in the patch's code, Snes.romMaskedApart – a file the title screen's
   // load reads too is recorded by that read). A stroke, a colour, a file chosen for a slot or a pixel drawn in a slot's file keeps the
-  // snapshot and every result. The timing is recorded: the patch's code depends on it.
+  // snapshot and every result. The same for the screen's attributes – its fades and time, its sound and song: the
+  // machine on the title screen is the same with any of them but for its clock (the frames the screen took; the
+  // sound driver's ports are sent and cleared long before), so their reads aren't the boot's either.
   // The per-sprite tables are found from the snapshot (spritetables.ts) when those found for the ROM no longer hold
   // (or none were): the boot's reads are then recorded by byte, and kept by byte only in the tables' pages.
   boot(): void {
@@ -183,7 +185,7 @@ export class LevelEmulator {
       for (let o = a; o < b; o++) skipped.push(o);
     }
     const pic = unrecorded(this.rom, () => picturePlaces(this.rom));
-    if (pic) for (const [a, b] of [pic.slots, pic.own]) for (let o = a; o < b; o++) skipped.push(o);
+    for (const [a, b] of pictureBootRanges(this.rom)) for (let o = a; o < b; o++) skipped.push(o);
     for (const o of skipped) s.romSkip.add(o);
     s.romMasked = masked;
     s.romMaskedApart = pic?.code ?? null; // (the picture's patch's reads of the files it uploads)
