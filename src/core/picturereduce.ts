@@ -341,13 +341,117 @@ export function reducedImage(r: Pick<Reduced, 'tiles' | 'tilemap' | 'palette'>):
   return out;
 }
 
-// An image of w×h pixels on the screen: one of the screen's size as it is, a smaller one in the middle (on the tiles'
-// grid – its left and top a multiple of 8 from the screen's, so that its own tiles stay tiles) with transparent pixels
-// around it, which show the back area colour. Throws for a larger one: nothing is scaled or cut here.
-export function placeImage(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): { rgba: Uint8Array; x: number; y: number } {
+// ---- an image of any size on the screen ----
+// How large the image is shown: 'fit' – scaled so that all of it is on the screen, as large as that allows, with the
+// back area colour beside it where its proportions are not the screen's; 'fill' – scaled so that the screen is full of
+// it, what is beyond the screen cut off, the same on both sides; a number – that many screen pixels for each of the
+// image's (1: as it is), its middle shown where it is larger than the screen. The proportions are always kept.
+export type PlaceSize = 'fit' | 'fill' | number;
+export interface PlaceOptions {
+  size?: PlaceSize; // none: 'fit' for an image larger than the screen, 1 for every other
+  // 'fit' and 'fill', where they scale by other than a whole number: every pixel the image's pixel at its middle
+  // (nearest neighbour: only colours the image has, for pixel art) instead of the mean of the pixels it covers
+  sharp?: boolean;
+}
+export interface Placed {
+  rgba: Uint8Array; // the screen: 256×224 pixels of 4 bytes, transparent where the image is not
+  x: number; y: number; w: number; h: number; // where the image is on it
+  scale: number; // screen pixels for one of the image's
+  cutW: number; cutH: number; // the image's columns and rows that are beyond the screen (both sides together)
+  resampled: boolean; // scaled by other than a whole number: the pixels are not the image's own (or not all of them)
+}
+
+// One side of a scaling: for each of the d pixels the image's pixels it is made of, with their shares. The d pixels
+// show `len` of the image's n from `from` on. Smaller: a pixel is the mean of what it covers (area averaging: each
+// pixel of the image counts by the part of it that is covered). Larger: between the two pixels its middle lies
+// between (linear). `sharp`: the one pixel at its middle.
+function shares(n: number, from: number, len: number, d: number, sharp: boolean): { at: Int32Array; share: Float64Array; first: Int32Array } {
+  const at: number[] = [], share: number[] = [], first = new Int32Array(d + 1), step = len / d;
+  const clamp = (k: number) => Math.max(0, Math.min(n - 1, k));
+  for (let i = 0; i < d; i++) {
+    first[i] = at.length;
+    if (sharp) { at.push(clamp(Math.floor(from + (i + 0.5) * step))); share.push(1); continue; }
+    if (step >= 1) {
+      const a = from + i * step, b = a + step;
+      for (let k = Math.floor(a); k < b; k++) { const part = Math.min(b, k + 1) - Math.max(a, k); if (part > 1e-9) { at.push(clamp(k)); share.push(part / step); } }
+    } else {
+      const c = from + (i + 0.5) * step - 0.5, k = Math.floor(c), f = c - k;
+      at.push(clamp(k), clamp(k + 1)); share.push(1 - f, f);
+    }
+  }
+  first[d] = at.length;
+  return { at: Int32Array.from(at), share: Float64Array.from(share), first };
+}
+
+// The part of the image from (sx, sy), sw×sh of its pixels, as dw×dh pixels. Colours are weighed by their alpha (a
+// transparent pixel's colour is in no mean), the alpha is the mean.
+function resample(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number, sx: number, sy: number, sw: number, sh: number, dw: number, dh: number, sharp: boolean): Uint8Array {
+  const cols = shares(w, sx, sw, dw, sharp), rows = shares(h, sy, sh, dh, sharp);
+  // the rows of the image that are used, each scaled across: red, green and blue times alpha, and alpha
+  let lo = h, hi = -1;
+  for (const k of rows.at) { if (k < lo) lo = k; if (k > hi) hi = k; }
+  const across = new Float64Array((hi - lo + 1) * dw * 4);
+  for (let y = lo; y <= hi; y++) for (let i = 0; i < dw; i++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let j = cols.first[i]; j < cols.first[i + 1]; j++) {
+      const o = (y * w + cols.at[j]) * 4, k = cols.share[j] * rgba[o + 3];
+      r += rgba[o] * k; g += rgba[o + 1] * k; b += rgba[o + 2] * k; a += k;
+    }
+    const o = ((y - lo) * dw + i) * 4;
+    across[o] = r; across[o + 1] = g; across[o + 2] = b; across[o + 3] = a;
+  }
+  const out = new Uint8Array(dw * dh * 4);
+  for (let i = 0; i < dh; i++) for (let x = 0; x < dw; x++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let j = rows.first[i]; j < rows.first[i + 1]; j++) {
+      const o = ((rows.at[j] - lo) * dw + x) * 4, k = rows.share[j];
+      r += across[o] * k; g += across[o + 1] * k; b += across[o + 2] * k; a += across[o + 3] * k;
+    }
+    const o = (i * dw + x) * 4;
+    if (a > 0) { out[o] = Math.round(r / a); out[o + 1] = Math.round(g / a); out[o + 2] = Math.round(b / a); }
+    out[o + 3] = Math.min(255, Math.round(a));
+  }
+  return out;
+}
+
+// An image of w×h pixels on the screen, as large as `size` says (PlaceSize) – unless given, one larger than the
+// screen is fitted into it and every other is as it is. Around it are transparent pixels, which show the back area
+// colour. An image shown by a whole number of pixels for each of its own (1: as it is) keeps its pixels, each a
+// square of that many; it is put in the middle on the tiles' grid – its left and top a multiple of 8 from the
+// screen's, so that tiles it is drawn in stay tiles – and where it is larger than the screen its middle is shown.
+// Scaled by another number it is in the middle to the pixel, and its pixels are made as `sharp` says. Nothing is
+// refused: every image gives a screen.
+export function placeImage(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number, opts: PlaceOptions = {}): Placed {
   if (!(w > 0 && h > 0) || rgba.length !== w * h * 4) throw new Error('No image');
-  if (w > REDUCE_W || h > REDUCE_H) throw new Error(`The image is ${w}×${h} pixels: larger than the screen (${REDUCE_W}×${REDUCE_H}). It is not scaled or cut here – make it ${REDUCE_W}×${REDUCE_H} or smaller.`);
-  const x = ((REDUCE_W - w) >> 4) << 3, y = ((REDUCE_H - h) >> 4) << 3, out = new Uint8Array(REDUCE_W * REDUCE_H * 4);
-  for (let row = 0; row < h; row++) out.set(rgba.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * REDUCE_W + x) * 4);
-  return { rgba: out, x, y };
+  const size = opts.size ?? (w > REDUCE_W || h > REDUCE_H ? 'fit' : 1), out = new Uint8Array(REDUCE_W * REDUCE_H * 4);
+  const scale = size === 'fit' ? Math.min(REDUCE_W / w, REDUCE_H / h) : size === 'fill' ? Math.max(REDUCE_W / w, REDUCE_H / h) : Math.max(1, Math.floor(size));
+  if (Number.isInteger(scale)) {
+    const fw = w * scale, fh = h * scale, dw = Math.min(fw, REDUCE_W), dh = Math.min(fh, REDUCE_H);
+    // (of the image at this size: what is left of and above the screen)
+    const ox = (fw - dw) >> 1, oy = (fh - dh) >> 1, x = ((REDUCE_W - dw) >> 4) << 3, y = ((REDUCE_H - dh) >> 4) << 3;
+    if (scale === 1) for (let row = 0; row < dh; row++) out.set(rgba.subarray(((oy + row) * w + ox) * 4, ((oy + row) * w + ox + dw) * 4), ((y + row) * REDUCE_W + x) * 4);
+    else for (let row = 0; row < dh; row++) for (let col = 0; col < dw; col++) {
+      const s = (Math.floor((oy + row) / scale) * w + Math.floor((ox + col) / scale)) * 4, d = ((y + row) * REDUCE_W + x + col) * 4;
+      out[d] = rgba[s]; out[d + 1] = rgba[s + 1]; out[d + 2] = rgba[s + 2]; out[d + 3] = rgba[s + 3];
+    }
+    return { rgba: out, x, y, w: dw, h: dh, scale, cutW: w - Math.ceil((ox + dw) / scale) + Math.floor(ox / scale), cutH: h - Math.ceil((oy + dh) / scale) + Math.floor(oy / scale), resampled: false };
+  }
+  // the image's part that is shown (all of it, or the screen's proportions of its middle) and where
+  const dw = Math.max(1, Math.min(REDUCE_W, Math.round(w * scale))), dh = Math.max(1, Math.min(REDUCE_H, Math.round(h * scale)));
+  const sw = Math.min(w, REDUCE_W / scale), sh = Math.min(h, REDUCE_H / scale), x = (REDUCE_W - dw) >> 1, y = (REDUCE_H - dh) >> 1;
+  const px = resample(rgba, w, h, (w - sw) / 2, (h - sh) / 2, sw, sh, dw, dh, !!opts.sharp);
+  for (let row = 0; row < dh; row++) out.set(px.subarray(row * dw * 4, (row + 1) * dw * 4), ((y + row) * REDUCE_W + x) * 4);
+  return { rgba: out, x, y, w: dw, h: dh, scale, cutW: Math.round(w - sw), cutH: Math.round(h - sh), resampled: true };
+}
+
+// Whether the image has no more than `most` colours (as the file has them, transparent pixels aside): pixel art
+// rather than a photograph – what the dialog scales sharply and does not dither unless asked.
+export function fewColours(rgba: Uint8Array | Uint8ClampedArray, most = 256): boolean {
+  const seen = new Set<number>();
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 128) continue;
+    seen.add((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
+    if (seen.size > most) return false;
+  }
+  return true;
 }

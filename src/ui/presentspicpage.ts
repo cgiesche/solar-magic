@@ -198,7 +198,7 @@ export class PictureEditor {
     return true;
   }
   private importButton(): HTMLElement {
-    return h('button', { title: 'An image file (PNG and what else the browser reads; 256×224 pixels or smaller) becomes the picture: its colours reduced to 8 palettes of 15, its tiles written to new ExGFX files, shown before it is written. An image dropped on this page does the same.',
+    return h('button', { title: 'An image file (PNG and what else the browser reads, of any size) becomes the picture: a larger one fitted into the screen of 256×224, filling it or cut, as chosen; its colours reduced to 8 palettes of 15, its tiles written to new ExGFX files, shown before it is written. An image dropped on this page does the same.',
       onclick: () => { this.importImage(); } }, 'Picture from an image …');
   }
   // The picture the game's logo again: one ROM edit. Where the picture has graphics files that nothing else uses

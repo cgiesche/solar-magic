@@ -1,8 +1,9 @@
 // An image reduced to a screen of tiles, palettes and a tilemap (picturereduce.ts): an image that fits comes back
 // pixel for pixel; one with too many colours comes back within the limits; the same tiles are stored once, flipped
 // ones too; a reserved colour is not used; transparent pixels show the back area colour; an image smaller than the
-// screen is put in its middle, a larger one refused; the same image gives the same result.
-import { reducePicture, reducedFiles, reducedImage, placeImage, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
+// screen is put in its middle, a larger one fitted into the screen, filling it or cut to its middle, as asked; the
+// same image gives the same result.
+import { reducePicture, reducedFiles, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
 import { decodeTile, rgbToSnes } from '../src/core/gfx.ts';
 
 let bad = 0;
@@ -175,11 +176,90 @@ function within(r: Reduced, what: string): Uint16Array {
   const full = new Uint8Array(W * H * 4).fill(9);
   check(same(placeImage(full, W, H).rgba, full), 'one of the screen\'s size as it is');
   let threw = '';
-  try { placeImage(new Uint8Array(257 * 224 * 4), 257, 224); } catch (e) { threw = String(e instanceof Error ? e.message : e); }
-  check(/257×224/.test(threw) && /larger/.test(threw), `a larger one is refused: ${threw}`);
   threw = '';
   try { reducePicture(new Uint8Array(16)); } catch (e) { threw = String(e instanceof Error ? e.message : e); }
   check(threw !== '', `the reduction takes a screen: ${threw}`);
+}
+
+{
+  // an image larger than the screen (#576), and a smaller one shown larger
+  // an image of w×h from a colour (r, g, b, a) per pixel
+  const img = (w: number, h: number, of: (x: number, y: number) => number[]) => {
+    const out = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.set(of(x, y), (y * w + x) * 4);
+    return out;
+  };
+  const at = (p: { rgba: Uint8Array }, x: number, y: number) => Array.from(p.rgba.subarray((y * W + x) * 4, (y * W + x) * 4 + 4));
+  const eq = (a: number[], b: number[]) => a.every((v, i) => v === b[i]);
+  // the rectangle of pixels that are there (alpha), and whether nothing is beside it
+  const box = (p: { rgba: Uint8Array; x: number; y: number; w: number; h: number }) => {
+    let wrong = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const inside = x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h; if ((p.rgba[(y * W + x) * 4 + 3] === 255) !== inside) wrong++; }
+    return wrong === 0;
+  };
+  const cell = (x: number, y: number) => [(x * 37 + y * 11) & 255, (x * 5 + y * 91) & 255, (x * 17 + y * 3) & 255, 255];
+
+  // pixel art drawn twice as large: fitted, it is the art again, pixel for pixel – however it is scaled
+  const art = img(W, H, cell), twice = img(W * 2, H * 2, (x, y) => cell(x >> 1, y >> 1));
+  for (const sharp of [false, true]) {
+    const p = placeImage(twice, W * 2, H * 2, { sharp });
+    check(same(p.rgba, art) && p.x === 0 && p.y === 0 && p.w === W && p.h === H && p.scale === 0.5 && p.cutW === 0 && p.cutH === 0, `an image of twice the screen is fitted to it, ${sharp ? 'sharply' : 'by the mean'}: its pixels of 2×2 are the screen's pixels again`);
+  }
+  check(same(placeImage(twice, W * 2, H * 2, { size: 'fill' }).rgba, art), 'filling the screen is the same for an image of the screen\'s proportions');
+  const third = img(W * 3, H * 3, (x, y) => cell(Math.floor(x / 3), Math.floor(y / 3)));
+  check(same(placeImage(third, W * 3, H * 3).rgba, art) && same(placeImage(third, W * 3, H * 3, { sharp: true }).rgba, art), 'three times the screen as well');
+  // the mean of the pixels a pixel covers; sharply, one of them
+  const mix = img(W * 2, H * 2, (x, y) => [(x & 1) * 100, (y & 1) * 200, 40, 255]);
+  const pm = placeImage(mix, W * 2, H * 2), ps = placeImage(mix, W * 2, H * 2, { sharp: true });
+  check(eq(at(pm, 9, 9), [50, 100, 40, 255]) && eq(at(ps, 9, 9), [100, 200, 40, 255]), `scaled by the mean a pixel is the mean of the four it covers (${at(pm, 9, 9)}), sharply the one at its middle (${at(ps, 9, 9)})`);
+  check(new Set(Array.from({ length: W * H }, (_, i) => ps.rgba[i * 4] | (ps.rgba[i * 4 + 1] << 8))).size === 1 && pm.resampled && ps.resampled, 'sharply scaled it has only colours the image has');
+
+  // the proportions are kept: a wide image has the back area colour above and below, a tall one beside it
+  const wide = placeImage(img(1024, 512, cell), 1024, 512);
+  check(wide.w === 256 && wide.h === 128 && wide.x === 0 && wide.y === 48 && box(wide) && wide.scale === 0.25, `a wide image (1024×512) fitted: ${wide.w}×${wide.h} at ${wide.x}, ${wide.y}, transparent above and below`);
+  const tall = placeImage(img(300, 900, cell), 300, 900);
+  check(tall.h === 224 && tall.w === 75 && tall.x === 90 && tall.y === 0 && box(tall) && tall.cutW === 0 && tall.cutH === 0, `a tall one (300×900): ${tall.w}×${tall.h} at ${tall.x}, ${tall.y}, in the middle`);
+  const photo = placeImage(img(1024, 768, cell), 1024, 768);
+  check(photo.w === 256 && photo.h === 192 && photo.y === 16 && box(photo), `one of 4:3 (1024×768): ${photo.w}×${photo.h}`);
+  const little = placeImage(img(257, 224, cell), 257, 224);
+  check(little.w === 256 && little.h === 223 && box(little), `one a pixel too wide (257×224) is fitted too: ${little.w}×${little.h}`);
+  // filling the screen: the screen is full, the image's sides cut by the same on both
+  const marked = img(1024, 512, (x) => [x < 512 ? 200 : 0, x < 512 ? 0 : 200, 0, 255]);
+  const fill = placeImage(marked, 1024, 512, { size: 'fill' });
+  check(fill.w === W && fill.h === H && fill.x === 0 && fill.y === 0 && box(fill) && fill.cutW === 439 && fill.cutH === 0, `the wide one filling the screen: ${fill.cutW} of its 1024 columns cut`);
+  check(eq(at(fill, 127, 100), [200, 0, 0, 255]) && eq(at(fill, 128, 100), [0, 200, 0, 255]), 'its middle is the screen\'s middle');
+  const fillTall = placeImage(img(300, 900, cell), 300, 900, { size: 'fill' });
+  check(box(fillTall) && fillTall.w === W && fillTall.h === H && fillTall.cutW === 0 && fillTall.cutH === 638, `the tall one: ${fillTall.cutH} of its 900 rows cut`);
+  // as it is: the middle of a larger image, its own pixels
+  const big = img(300, 240, cell), cut = placeImage(big, 300, 240, { size: 1 });
+  let off = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (!eq(at(cut, x, y), cell(x + 22, y + 8))) off++;
+  check(off === 0 && cut.cutW === 44 && cut.cutH === 16 && !cut.resampled && cut.scale === 1, `as it is, a larger image's middle is shown (300×240: ${cut.cutW} columns and ${cut.cutH} rows cut)`);
+  const strip = placeImage(img(400, 100, cell), 400, 100, { size: 1 });
+  check(strip.w === 256 && strip.h === 100 && strip.x === 0 && strip.y === 56 && box(strip) && eq(at(strip, 0, 56), cell(72, 0)), 'one larger one way only is cut that way and in the middle the other, on the tiles\' grid');
+  // a smaller image shown larger: every pixel a square, in the middle on the tiles' grid
+  const tiny = img(100, 60, cell), x2 = placeImage(tiny, 100, 60, { size: 2 });
+  off = 0;
+  for (let y = 0; y < 120; y++) for (let x = 0; x < 200; x++) if (!eq(at(x2, 24 + x, 48 + y), cell(x >> 1, y >> 1))) off++;
+  check(off === 0 && x2.x === 24 && x2.y === 48 && x2.w === 200 && x2.h === 120 && box(x2) && !x2.resampled, `a smaller image twice as large: every pixel 2×2, at ${x2.x}, ${x2.y}`);
+  const x3 = placeImage(tiny, 100, 60, { size: 3 });
+  check(x3.w === 256 && x3.h === 180 && x3.cutW === 14 && eq(at(x3, 0, x3.y), cell(7, 0)) && eq(at(x3, 1, x3.y), cell(7, 0)) && eq(at(x3, 2, x3.y), cell(8, 0)), `three times as large it is wider than the screen: its middle (${x3.cutW} columns cut)`);
+  const up = placeImage(tiny, 100, 60, { size: 'fit' });
+  check(up.w === 256 && up.h === 154 && box(up) && up.resampled, `fitted, a smaller image is scaled up: ${up.w}×${up.h}`);
+  const half = placeImage(img(128, 112, cell), 128, 112, { size: 'fit' });
+  check(!half.resampled && half.scale === 2 && eq(at(half, 3, 3), cell(1, 1)), 'by a whole number where that fits: its pixels kept');
+  // transparent pixels stay out of the mean
+  const holes = img(W * 2, H * 2, (x, y) => (x & 1 ? [255, 0, 0, 0] : [10, 20, 30, 255]));
+  const ph = placeImage(holes, W * 2, H * 2);
+  check(eq(at(ph, 5, 5).slice(0, 3), [10, 20, 30]) && at(ph, 5, 5)[3] === 128, 'a transparent pixel\'s colour is in no mean');
+  // the same again; few colours or many
+  const again = placeImage(img(1000, 700, cell), 1000, 700), again2 = placeImage(img(1000, 700, cell), 1000, 700);
+  check(same(again.rgba, again2.rgba), 'the same image is scaled the same');
+  check(fewColours(marked) && !fewColours(img(64, 64, cell)) && fewColours(img(16, 16, cell)), 'an image of few colours is told from one of many');
+  // a placed image is a screen: reduced like any
+  const r = reducePicture(photo.rgba, { reserved: RESERVED, back: 0 });
+  within(r, 'a fitted image of 4:3');
+  check(reducedImage(r).subarray(0, 16 * W).every((c) => c === 0), 'the back area colour above it');
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }
