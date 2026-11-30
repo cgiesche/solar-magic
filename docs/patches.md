@@ -603,7 +603,10 @@ time OBJ and palettes the picture does not show or count: the picture is what re
 of the patch (`$0093EA`–`$0093F0`, `$00940F`–`$009413`) is refused as a conflict, as for any editor hook.
 
 Everything is uploaded by DMA from the ROM as it is stored, nothing unpacked: the tilemap is the screen's 28 rows
-(1792 bytes in a block of its own), a slot's file 4096 bytes. The game's setup gets to the hook at scanline 44 of
+(1792 bytes), a slot's file 4096 bytes. The palette and the tilemap lie in the patch's own free space at an address
+of a multiple of 256 – 2048 bytes, 8 ROM pages that hold nothing else: the editor keeps what it learned of the
+emulated game by the pages read (`src/core/romdeps.ts`), and a stroke or a colour changes none that another byte
+is in. A picture is written into them in place. The game's setup gets to the hook at scanline 44 of
 its last frame and has until the NMI at 225; a slot's file takes 24 scanlines, the tilemap and the palette 12. So the
 screen comes in the frame the game's comes in – with a file in each of the seven slots it comes a frame later (the
 screen is black a frame longer; the page says so).
@@ -1200,8 +1203,8 @@ again.
 * `src/core/titlemovement.ts`: the title screen movement's run as recorded "SMWT" (Mario's position after every frame and
   how the run ended, for the sync check; the game reads none of it); test `tools/testtitlemovement.ts`.
 * `src/core/presentspicture.ts`: Nintendo Presents' picture "SMWI" (before the patch's routine, with the address of
-  its data: the slots' files, the tilemap's address, the palette, the fades and the time, the address of the game's
-  logo as it was taken over; the version byte is 3); test `tools/testpresentspicture.ts`.
+  its data: the slots' files, the fades and the time, the address of the game's logo as it was taken over, and the
+  address of the palette with the tilemap after it; the version byte is 3); test `tools/testpresentspicture.ts`.
 * `src/core/pkgreg.ts`, `src/ui/pkgtrack.ts`, `src/ui/packages.ts`: package registry "SMWK", observing,
   removing; the *Packages* tab.
 * `src/core/patchpkg.ts`: `.zip`, `patch.json`, defines.

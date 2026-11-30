@@ -67,6 +67,10 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   // a change written: the picture's bytes are not what the kept results read
   file(rom, 0x80, 1);
   const gen = rom.gen, mask = pictureDataMask(rom);
+  // (kept results are kept by the ROM pages of 256 bytes read: the palette and the tilemap have pages of their own)
+  const runs: [number, number][] = [];
+  mask.forEach((v, i) => { if (v && !mask[i - 1]) runs.push([i, 0]); if (v) runs[runs.length - 1][1]++; });
+  check(runs.length === 2 && runs[0][1] === PICTURE_SLOTS * 2 && runs[1][0] % 256 === 0 && runs[1][1] === 2048, `the picture's own bytes: the slots' numbers, and the palette and the tilemap in 8 pages of their own (${runs.map(([o, n]) => `${n} at ${o.toString(16)}`).join(', ')})`);
   check(pictureOnlyChange(emu, gen, mask), 'nothing changed: nothing but the picture');
   changePicture(rom, (p) => { p.tilemap[5] = pictureTile(2, 9) | PIC.flipX; p.palette[0x21] = 0x1234; });
   check(pictureOnlyChange(emu, gen, mask), 'a stroke and a colour written change the picture\'s bytes only');

@@ -34,9 +34,12 @@
 //   showed twice as bright). One colour is not the picture's: the game's NMI writes its flashing yellow (the coins')
 //   into palette 6 every frame, on this screen as in a level. Which, the game is asked (gameColours).
 //
-// What is stored: in the patch's own free space the slots' file numbers, the palette, the timing and two pointers –
-// to the tilemap, in a block of its own, and to the game's logo as it was taken over (gamePicture: for "Reset to the
-// game's logo", read by the editor only). Writing a picture writes these bytes; nothing is assembled anew.
+// What is stored, all in the patch's own free space: the slots' file numbers, the timing, a pointer to the game's logo
+// as it was taken over (gamePicture: a block of its own, for "Reset to the game's logo", read by the editor only),
+// and – at an address of a multiple of 256, 2048 bytes – the palette and the tilemap. Writing a picture writes these
+// bytes in place; nothing is assembled anew or moved. (The 8 pages of 256 bytes are the picture's alone: what the
+// editor keeps of the emulated game is kept by the ROM pages read – romdeps.ts –, and a stroke or a colour changes
+// no page that holds anything else.)
 //
 // All of it is uploaded by DMA from the ROM as it is stored, nothing unpacked: the game's setup has about 180
 // scanlines left in its last frame when it gets to the hook, a slot's file takes 24 of them, the tilemap and the
@@ -122,9 +125,11 @@ export const PRESENTS_TICK = TICK; // where the game counts a frame of its time 
 const FULL = 0x0f; // the screen's full brightness
 const HEADER = 8; // before the routine: the magic, the version, the data's address
 // the data, in the patch's free space
-const D_SLOTS = 0, D_MAP = D_SLOTS + PICTURE_SLOTS * 2, D_PALETTE = D_MAP + 3;
-// after them the timing – the fades, the time – and the game's logo kept (a block of its own; 0: none yet)
-const D_FADE_IN = D_PALETTE + PICTURE_COLOURS * 2, D_FADE_OUT = D_FADE_IN + 1, D_TIME = D_FADE_IN + 2, D_GAME = D_TIME + 2;
+const D_SLOTS = 0;
+// after them the timing – the fades, the time –, the game's logo kept (a block of its own; 0: none yet), and where
+// the palette is, with the tilemap after it
+const D_FADE_IN = D_SLOTS + PICTURE_SLOTS * 2, D_FADE_OUT = D_FADE_IN + 1, D_TIME = D_FADE_IN + 2, D_GAME = D_TIME + 2, D_OWN = D_GAME + 3;
+const OWN_PALETTE = 0, OWN_MAP = PICTURE_COLOURS * 2;
 // VRAM (word addresses): BG1's graphics, the slots (those after the third past VRAM's end, at its start), the tilemap
 const CHAR_BASE = 0x6000, MAP_VRAM = 0x5c00;
 const slotVram = (k: number): number => (CHAR_BASE + pictureTile(k, 0) * 16) & 0x7fff;
@@ -202,9 +207,8 @@ Picture:
 
   ; the tilemap: the screen's ${PICTURE_ROWS} rows
   LDX #${hx(MAP_VRAM)} : STX $2116
-  LDA.l Map : STA $4302
-  LDA.l Map+1 : STA $4303
-  LDA.l Map+2 : STA $4304
+  LDX.w #Tilemap : STX $4302
+  LDA.b #Tilemap>>16 : STA $4304
   LDX #${hx(MAP_BYTES)} : STX $4305
   LDX #$1801 : STX $4300
   LDA #$01 : STA $420B
@@ -297,10 +301,6 @@ Scale:
 Data:
 Slots:
   fillword ${hx(GFX_NONE)} : fill ${PICTURE_SLOTS * 2}
-Map:
-  dl $000000
-Palette:
-  fillbyte $00 : fill ${PICTURE_COLOURS * 2}
 FadeIn:
   db $00
 FadeOut:
@@ -309,6 +309,12 @@ Time:
   dw $0001
 Game:
   dl $000000
+  dl Palette
+  fillbyte $00 : fill align 256   ; the palette and the tilemap: pages of 256 bytes of their own
+Palette:
+  fill ${PICTURE_COLOURS * 2}
+Tilemap:
+  fillword ${hx(PICTURE_FIRST_TILE)} : fill ${MAP_BYTES}
 `;
 }
 const patchSource = (rom: Rom): PatchSource => ({ name: PICTURE_PATCH_NAME, main: 'presentspicture.asm', files: new Map([['presentspicture.asm', pictureAsm(rom)]]), kind: 'presentspic' });
@@ -335,25 +341,27 @@ export function bootFrames(rom: Rom): number {
   return BOOT_FRAMES + (d === null ? 0 : rom.r8(d + D_FADE_IN) + rom.r16(d + D_TIME) + rom.r8(d + D_FADE_OUT));
 }
 
+// the palette's SNES address; the tilemap is after it
+const own = (rom: Rom, d: number): number => rom.r24(d + D_OWN);
+
 // Where the picture's data is in the ROM (1: its bytes; of the ROM's size): the slots, the palette and the tilemap.
 // What the game does on the screen but for the picture does not depend on them. (The timing is not of these: when
 // and how bright the game shows the screen depends on it.)
 export function pictureDataMask(rom: Rom): Uint8Array {
-  const mask = new Uint8Array(rom.data.length), d = data(rom);
-  mask.fill(1, snesToPc(d), snesToPc(d) + D_PALETTE + PICTURE_COLOURS * 2);
-  const map = rom.r24(d + D_MAP), at = map ? snesToPc(map) - 8 : -1, size = at >= 0 ? rom.isRatsAt(at) : -1;
-  if (size > 0) mask.fill(1, at, at + 8 + size);
+  const mask = new Uint8Array(rom.data.length), d = data(rom), o = snesToPc(own(rom, d));
+  mask.fill(1, snesToPc(d + D_SLOTS), snesToPc(d + D_SLOTS) + PICTURE_SLOTS * 2);
+  mask.fill(1, o, o + OWN_MAP + MAP_BYTES);
   return mask;
 }
 
 // The picture as the ROM has it.
 export function presentsPicture(rom: Rom): PresentsPicture {
-  const d = data(rom), pic = emptyPicture(rom.r16(d + D_TIME)), map = rom.r24(d + D_MAP);
+  const d = data(rom), pic = emptyPicture(rom.r16(d + D_TIME)), o = own(rom, d);
   pic.fadeIn = rom.r8(d + D_FADE_IN);
   pic.fadeOut = rom.r8(d + D_FADE_OUT);
   pic.slots = pic.slots.map((_, k) => rom.r16(d + D_SLOTS + k * 2));
-  for (let i = 0; i < PICTURE_COLOURS; i++) pic.palette[i] = rom.r16(d + D_PALETTE + i * 2);
-  if (map) for (let i = 0; i < CELLS; i++) pic.tilemap[i] = rom.r16(map + i * 2);
+  for (let i = 0; i < PICTURE_COLOURS; i++) pic.palette[i] = rom.r16(o + OWN_PALETTE + i * 2);
+  for (let i = 0; i < CELLS; i++) pic.tilemap[i] = rom.r16(o + OWN_MAP + i * 2);
   return pic;
 }
 
@@ -416,15 +424,15 @@ function checkPicture(rom: Rom, pic: PresentsPicture): void {
 // the ROM is changed.
 export function writePicture(rom: Rom, pic: PresentsPicture): void {
   checkPicture(rom, pic);
-  const d = data(rom), old = rom.r24(d + D_MAP);
-  if (old) rom.writeBytes(old, uploadedTilemap(pic.tilemap)); else rom.w24(d + D_MAP, rom.allocWrite(uploadedTilemap(pic.tilemap)));
+  const d = data(rom), o = own(rom, d);
   rom.w8(d + D_FADE_IN, pic.fadeIn);
   rom.w8(d + D_FADE_OUT, pic.fadeOut);
   rom.w16(d + D_TIME, pic.time);
   pic.slots.forEach((n, k) => rom.w16(d + D_SLOTS + k * 2, n));
   const pal = new Uint8Array(PICTURE_COLOURS * 2);
   pic.palette.forEach((c, i) => { pal[i * 2] = c & 0xff; pal[i * 2 + 1] = (c >> 8) & 0x7f; });
-  rom.writeAt(snesToPc(d + D_PALETTE), pal);
+  rom.writeAt(snesToPc(o + OWN_PALETTE), pal);
+  rom.writeAt(snesToPc(o + OWN_MAP), uploadedTilemap(pic.tilemap));
 }
 
 // ---- the game's logo ----
