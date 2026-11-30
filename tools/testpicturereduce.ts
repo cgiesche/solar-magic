@@ -4,7 +4,7 @@
 // screen is put in its middle, a larger one fitted into the screen, filling it or cut to its middle, as asked; the
 // same image gives the same result; dithered, an image that does not fit is nearer to itself seen from afar,
 // within the same limits.
-import { reducePicture, reducedFiles, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
+import { smoothFit, reducePicture, reducedFiles, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
 import { decodeTile, rgbToSnes } from '../src/core/gfx.ts';
 
 let bad = 0;
@@ -316,6 +316,8 @@ function within(r: Reduced, what: string): Uint16Array {
   const dusk = full((x) => [x / 4, x / 4, x / 4]);
   const d0 = reducePicture(dusk, { reserved: RESERVED, back: 0 }), dPlain = within(d0, 'a dark gradient that fits');
   check(d0.fits && d0.exact && d0.dither === 'none' && d0.counts.between > 50000 && differing(dPlain, rounded(dusk, 0)) === 0, `a dark gradient fits (${d0.counts.fileColours} colours in the file, ${d0.counts.colours} of 15 bits) and comes back pixel for pixel where no dithering is asked`);
+  // (told from pixel art by the file's several colours for each of 15 bits: what the dialog dithers to begin with)
+  check(smoothFit(d0), 'it is a smooth image that fits');
   const de0 = afar(dusk, dPlain);
   for (const dither of ['ordered', 'diffusion'] as const) {
     const r = reducePicture(dusk, { reserved: RESERVED, back: 0, dither }), out = within(r, `the dark gradient, ${dither}`), e = afar(dusk, out);
@@ -331,6 +333,7 @@ function within(r: Reduced, what: string): Uint16Array {
   const fitting = full((x, y) => { const k = ((x >> 3) + (y >> 3) * 3) % 8, i = (x + y * 5) % 12; return [k * 30 + 7, i * 20 + 3, (k * 11 + i * 17) % 256]; });
   const f0 = reducePicture(fitting, { reserved: RESERVED });
   check(f0.fits && f0.exact && f0.dither === 'none' && f0.counts.between > 0 && differing(reducedImage(f0), rounded(fitting, 0)) === 0, 'an image that fits is taken pixel for pixel where no dithering is asked, whatever its low bits');
+  check(!smoothFit(f0) && !smoothFit(reducePicture(artOf(x8), { reserved: RESERVED })) && !smoothFit(reducePicture(sky, { reserved: RESERVED })), 'pixel art, whatever its low bits, is no smooth image that fits – nor is an image that does not fit');
   // an image of multiples of 8 that does not fit is dithered by its 5 bits (248 is the brightest, not a little less):
   // the same result as the same image written as the screen shows the 5 bits
   const manyOf = (to: (v: number) => number) => full((x, y) => [to(x >> 3), to(Math.floor(y * 31 / 223)), to(((x + y) >> 2) & 31)]);

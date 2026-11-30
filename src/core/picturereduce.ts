@@ -471,6 +471,14 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
   };
 }
 
+// Whether an image that fits is a smooth one rather than pixel art: the file has colours between those of 15 bits,
+// and at least two of its colours for each colour of 15 bits – a gradient the rounding cut into steps, which
+// dithering brings back. (Pixel art whose colours are written with other low bits has one colour of the file for
+// each: it is told from it, and left as it is unless dithering is asked for.) `r`: the image not dithered.
+export function smoothFit(r: Pick<Reduced, 'fits' | 'counts'>): boolean {
+  return r.fits && r.counts.between > 0 && r.counts.fileColours >= 2 * r.counts.colours;
+}
+
 // The result's tiles as graphics files: 4bpp, 128 tiles each (the last one's rest empty) – tile n of the tilemap is
 // tile n % 128 of file ⌊n / 128⌋.
 export function reducedFiles(r: Pick<Reduced, 'tiles'>): Uint8Array[] {

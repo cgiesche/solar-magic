@@ -14,11 +14,13 @@
 //   (fewColours: pixel art), smoothly for every other. (Pixel art of whole blocks, 512×448 drawn 2×2, comes out
 //   pixel for pixel either way.)
 // - Dithering, where there is something to dither: none (every pixel the nearest colour of its tile's palette: flat
-//   steps), ordered (two colours mixed in a fixed pattern) or error diffusion (to begin with, for an image of more
-//   than 256 colours: a photograph; none for pixel art, whose flat areas stay flat). There is something to dither
-//   in an image that does not fit the picture's palettes, and in one that fits but has colours between those of the
-//   game's 15 bits (a smooth image of few hues: dithered, the steps of the 15 bits go). An image that fits with
-//   colours of 15 bits only – pixel art – is never dithered: the choice is not offered for it.
+//   steps), ordered (two colours mixed in a fixed pattern) or error diffusion. There is something to dither in an
+//   image that does not fit the picture's palettes, and in one that fits but has colours between those of the
+//   game's 15 bits (a smooth image of few hues: dithered, the steps of the 15 bits go). To begin with error
+//   diffusion for an image of more than 256 colours (a photograph) and for one that fits with several of the file's
+//   colours for each of 15 bits (core/picturereduce.ts smoothFit: a gradient of few hues); none for every other –
+//   pixel art, whose flat areas stay flat. An image that fits with colours of 15 bits only is never dithered: the
+//   choice is not offered for it.
 // - The back area colour (the image's most frequent colour, black or the present picture's – to begin with the
 //   first, black where the screen has transparent pixels: an image with them, or one that does not fill the screen).
 // - Whether the present picture's graphics files that nothing else uses are removed from the ROM in the same edit (to
@@ -35,7 +37,7 @@ import { h, modal, toast, checkbox, select } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import { presentsPicture, PICTURE_SLOTS } from '../core/presentspicture.ts';
 import { keptGameColours, importPicture, importFileNumbers, pictureFilesLeft } from '../core/presentsedit.ts';
-import { reducePicture, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS, REDUCE_ROWS, type Reduced, type Placed, type PlaceSize, type Dither } from '../core/picturereduce.ts';
+import { reducePicture, reducedImage, placeImage, fewColours, smoothFit, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS, REDUCE_ROWS, type Reduced, type Placed, type PlaceSize, type Dither } from '../core/picturereduce.ts';
 import { snesColorToRGBA } from '../core/gfx.ts';
 import { gfxName } from './gfx/map16tab.ts';
 import { htmlOf } from './coloredit.ts';
@@ -75,7 +77,10 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
 
   // ---- what is chosen ----
   const few = fewColours(img.rgba);
-  let size = larger ? SIZE_FIT : 1, sharp = few, dither: Dither = few ? 'none' : 'diffusion', remove = true;
+  let size = larger ? SIZE_FIT : 1, sharp = few, remove = true;
+  // The dithering: until one is chosen error diffusion for an image of many colours and for one of few that fits as
+  // a smooth image does (smoothFit, known once it is reduced), none for every other.
+  let ditherChosen: Dither | null = null;
   // The back area colour: until one is chosen the image's most frequent colour, which then costs its tiles no palette
   // entry – but black, the game's own, where the screen has transparent pixels (an image with them, one that does not
   // fill the screen): they show the back area colour, and a colour of the image there would swallow the image's own
@@ -83,7 +88,7 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
   let backChosen: number | null = null;
 
   // ---- what was made of it (kept: a choice gone back to is there at once) ----
-  interface Made { placed: Placed; open: boolean; backFrom: number; r: Reduced; src: Uint32Array; out: Uint32Array }
+  interface Made { placed: Placed; open: boolean; backFrom: number; dither: Dither; r: Reduced; src: Uint32Array; out: Uint32Array }
   const placedOf = new Map<string, { placed: Placed; open: boolean }>(), madeOf = new Map<string, Made>();
   const placeKey = () => `${size}/${sharp}`;
   const place = (): { placed: Placed; open: boolean } => {
@@ -98,10 +103,8 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
   };
   // What the choices give, where it is there already; with `make` it is made where it is not. (Without, the image is
   // not placed either: quick beside the reduction, but not for an image of many megapixels scaled.)
-  const made = (make: boolean): Made | undefined => {
-    const p = make ? place() : placedOf.get(placeKey());
-    if (!p) return undefined;
-    const backFrom = backChosen ?? (p.open ? BACK_BLACK : BACK_IMAGE), key = `${placeKey()}/${backFrom}/${dither}`;
+  const reduced = (p: { placed: Placed; open: boolean }, backFrom: number, dither: Dither, make: boolean): Made | undefined => {
+    const key = `${placeKey()}/${backFrom}/${dither}`;
     let m = madeOf.get(key);
     if (!m && make) {
       const { placed } = p;
@@ -109,9 +112,18 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
       // the image as it is put on the screen: its own colours, its transparent pixels left open
       const src = new Uint32Array(W * H);
       for (let i = 0; i < W * H; i++) src[i] = (placed.rgba[i * 4] | (placed.rgba[i * 4 + 1] << 8) | (placed.rgba[i * 4 + 2] << 16) | (placed.rgba[i * 4 + 3] << 24)) >>> 0;
-      madeOf.set(key, m = { placed, open: p.open, backFrom, r, src, out: Uint32Array.from(reducedImage(r), snesColorToRGBA) });
+      madeOf.set(key, m = { placed, open: p.open, backFrom, dither, r, src, out: Uint32Array.from(reducedImage(r), snesColorToRGBA) });
     }
     return m;
+  };
+  const made = (make: boolean): Made | undefined => {
+    const p = make ? place() : placedOf.get(placeKey());
+    if (!p) return undefined;
+    const backFrom = backChosen ?? (p.open ? BACK_BLACK : BACK_IMAGE);
+    if (ditherChosen !== null || !few) return reduced(p, backFrom, ditherChosen ?? 'diffusion', make);
+    // (an image of few colours: as it is – unless that shows it to be a smooth one that fits)
+    const plain = reduced(p, backFrom, 'none', make);
+    return plain && smoothFit(plain.r) ? reduced(p, backFrom, 'diffusion', make) : plain;
   };
 
   const body = h('div', { class: 'presents-import' });
@@ -197,8 +209,8 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
         h('label', null, 'Scaled'), keyed('sharp', select([[0, 'smoothly – the mean of the pixels covered'], [1, 'sharply – the nearest pixel, the image\'s colours only']], sharp ? 1 : 0, (v) => { sharp = v === 1; again('sharp')(); })))] : []),
       // (not for a picture that fits with colours of 15 bits only: there is nothing to dither. While the picture is
       // made the row stays as it was.)
-      ...(shown && (!shown.r.fits || shown.r.counts.between > 0) ? [h('div', { class: 'row', title: 'How a pixel takes a colour where the image has colours the picture does not hold – more than fit its palettes, or colours between those of the game\'s 15 bits. None: the nearest colour of its tile\'s palette – smooth gradients become flat steps; flat areas stay flat. Ordered: two near colours of the palette mixed in a fixed pattern of 8×8 (Bayer). Error diffusion: what a pixel loses is passed on to the pixels after it (Floyd–Steinberg) – the smoothest for photographs. Either way within 8 palettes of 15 colours, one per tile; dithered tiles are seldom the same, so more tiles are stored (never more than the 7 files hold). To begin with: error diffusion for an image of more than 256 colours, none for others.' },
-        h('label', null, 'Dithering'), keyed('dither', select([[0, 'none – every pixel the nearest colour'], [1, 'ordered – a fixed pattern'], [2, 'error diffusion – the smoothest']], DITHERS.indexOf(dither), (v) => { dither = DITHERS[v]; again('dither')(); })))] : []),
+      ...(shown && (!shown.r.fits || shown.r.counts.between > 0) ? [h('div', { class: 'row', title: 'How a pixel takes a colour where the image has colours the picture does not hold – more than fit its palettes, or colours between those of the game\'s 15 bits. None: the nearest colour of its tile\'s palette – smooth gradients become flat steps; flat areas stay flat. Ordered: two near colours of the palette mixed in a fixed pattern of 8×8 (Bayer). Error diffusion: what a pixel loses is passed on to the pixels after it (Floyd–Steinberg) – the smoothest for photographs. Either way within 8 palettes of 15 colours, one per tile; dithered tiles are seldom the same, so more tiles are stored (never more than the 7 files hold). To begin with: error diffusion for an image of more than 256 colours and for a smooth one that fits (several of the file\'s colours for each of the game\'s), none for others.' },
+        h('label', null, 'Dithering'), keyed('dither', select([[0, 'none – every pixel the nearest colour'], [1, 'ordered – a fixed pattern'], [2, 'error diffusion – the smoothest']], DITHERS.indexOf(ditherChosen ?? shown.dither), (v) => { ditherChosen = DITHERS[v]; again('dither')(); })))] : []),
       h('div', { class: 'row', title: 'The colour behind every tile: transparent pixels show it, and so does the screen beside an image that does not fill it. Pixels of this colour cost their tile no palette entry. To begin with: the image\'s most frequent colour; black where the screen has transparent pixels.' },
         h('label', null, 'Back area colour'), keyed('back', select([[BACK_IMAGE, 'the image\'s most frequent colour'], [BACK_BLACK, 'black'], [BACK_PICTURE, 'the present picture\'s']], backFrom, (v) => { backChosen = v; again('back')(); })),
         ...(shown ? [h('span', { class: 'pt-sw presents-import-back', style: `background:${htmlOf(shown.r.palette[0])}` })] : [])),
