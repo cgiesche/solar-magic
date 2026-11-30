@@ -17,6 +17,7 @@ import { hidePickerPreview } from './pickerview.ts';
 
 const W = 256, H = 224;
 const FPS = 60.0988; // the game's frames per second
+const BLACK_MS = 400; // how long a play's last frame – the black screen it ends on – stays before the picture is back
 type Tab = 'picture' | 'paint' | 'palette';
 const TABS: { id: Tab; label: string; title: string }[] = [
   { id: 'picture', label: 'Picture', title: 'The screen\'s time and fades, the picture\'s graphics slots, a picture from an image, the game\'s logo again' },
@@ -39,7 +40,7 @@ export class PresentsPage {
   private screen: ReachedScreen | null = null;
   private picture: PictureEditor; // the picture's editor: its tabs (presentspicpage.ts)
   private tab: Tab = 'picture';
-  private play: { run: PresentsPlay; raf: number; last: number; acc: number } | null = null;
+  private play: { run: PresentsPlay; raf: number; last: number; acc: number; ended: number | null } | null = null; // (ended: when the play's last frame was put on the canvas)
   private playButton = h('button', { onclick: () => (this.play ? this.stopPlay() : this.startPlay()) });
 
   constructor(host: PresentsHost) {
@@ -138,7 +139,7 @@ export class PresentsPage {
   private startPlay(): void {
     if (!this.emu || !this.screen || this.play) return;
     try {
-      this.play = { run: new PresentsPlay(this.emu, this.screen), raf: 0, last: performance.now(), acc: 0 };
+      this.play = { run: new PresentsPlay(this.emu, this.screen), raf: 0, last: performance.now(), acc: 0, ended: null };
     } catch (e) { toast(String(e instanceof Error ? e.message : e), 'error'); return; }
     this.picture.leave();
     this.labelPlay();
@@ -172,11 +173,16 @@ export class PresentsPage {
       ctx.putImageData(img, 0, 0);
       this.host.status(`Playing: frame ${p.run.frames} from power-on${p.run.shown ? `, ${p.run.shown} on the screen` : ''}${p.run.fading ? ', fading to black' : ''} · Esc stops`);
     }
+    // The play's last frame is the black one: it stays for a moment before the picture is back – put on the canvas
+    // and replaced in the same tick it was never painted (#587).
     if (p.run.ended) {
       const r = p.run;
-      this.stopPlay(r.shown ? `Played: the game was on this screen for ${r.shown} frames (${(r.shown / FPS).toFixed(1)} s) and black ${r.fading} frames after it; ${r.frames} frames from power-on`
-        : 'Played: the game did not get to this screen');
-      return;
+      p.ended ??= now;
+      if (now - p.ended >= BLACK_MS) {
+        this.stopPlay(r.shown ? `Played: the game was on this screen for ${r.shown} frames (${(r.shown / FPS).toFixed(1)} s) and black ${r.fading} frames after it; ${r.frames} frames from power-on`
+          : 'Played: the game did not get to this screen');
+        return;
+      }
     }
     p.raf = requestAnimationFrame((t) => this.tick(t));
   }
