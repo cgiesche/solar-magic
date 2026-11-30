@@ -11,7 +11,7 @@ import { inspectUpload, installPackage, editPackagePatchFile, reapplyPackagePatc
 import { listPackages, packagePatches, type Package } from '../src/core/pkgreg.ts';
 import { patchArchive } from '../src/core/patchreg.ts';
 import { unpackUpload, uploadFromFiles, type StoredUpload } from '../src/core/patchpkg.ts';
-import { editorImage, romDiff } from './fixture.ts';
+import { editorImage, romDiff, romDiffMoved } from './fixture.ts';
 
 await loadAsar();
 let bad = 0;
@@ -42,11 +42,20 @@ const stored = (rom: Rom): StoredUpload => unpackUpload(patchArchive(rom, patchO
 const storedText = (rom: Rom, f: string) => strFromU8(new Map(stored(rom).files).get(f)!);
 // package registries (SMWK) move and hold ids and dates: not compared
 const pkgRegs = (d: Uint8Array) => new Rom(d.slice()).scanRats().filter((r) => [0x53, 0x4d, 0x57, 0x4b].every((m, k) => d[r.start + 8 + k] === m)).map((r) => [r.start, r.start + 8 + r.size]);
-const same = (a: Rom, b: Rom) => { const regs = [...pkgRegs(a.data), ...pkgRegs(b.data)]; return romDiff(a.data, b.data, (i) => regs.some(([s, e]) => i >= s && i < e)); };
+// The patch's free-space block is where there was room when it was applied: a fresh install puts it behind the
+// editor's blocks (the patch registry still in the hole before them), a reapply into that hole (the registry has
+// grown out of it and the package's record does not fill it). So the two ROMs are compared with the patch's
+// blocks matched up (romDiffMoved): the same block, the same hijacks, each pointing into it where it is
+const same = (a: Rom, b: Rom) => {
+  const regs = [...pkgRegs(a.data), ...pkgRegs(b.data)], oa = patchOf(a).own, ob = patchOf(b).own;
+  if (oa.length !== ob.length) return Infinity;
+  return romDiffMoved(a.data, b.data, oa.map((o, k) => [o, ob[k]]), (i) => regs.some(([s, e]) => i >= s && i < e));
+};
 
 const direct = await installed({ ...files, [TABLES]: strToU8(edited) });
 const rom = await installed(files);
 const plain = rom.data.slice(), plainExtra = new Map(rom.extra);
+const unedited = new Rom(plain.slice());
 const s = stored(rom);
 check(s.files.some(([f]) => f === TABLES) && s.main === MAIN, `the patch's stored sources hold its tables file (${s.files.map(([f]) => f).join(', ')})`);
 
@@ -58,6 +67,8 @@ h.commit();
 check(r.ok, 'the tables edited: the patch reapplied ' + r.errors.join(' | '));
 const diff = same(rom, direct);
 check(diff === 0, `the ROM = the package installed with the tables edited (${diff} bytes differ)`);
+const off = same(rom, unedited);
+check(off > 0, `the ROM ≠ the package installed with the tables as they came (${off} bytes differ, compared the same way)`);
 check(romDiff(rom.data, plain) > 0, 'the ROM changed');
 check(storedText(rom, TABLES) === edited && storedText(rom, MAIN) === strFromU8(files[MAIN]), 'the patch\'s stored sources hold the edit (the main file as it was)');
 check(strFromU8(packageFiles(rom, pkgOf(rom))!.get(TABLES)!) === edited, 'the package\'s files hold the edit');

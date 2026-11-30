@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import { unzipSync, strFromU8 } from 'fflate';
 import { applyPatch } from '../src/core/patchapply.ts';
-import { Rom } from '../src/core/rom.ts';
+import { Rom, pcToSnes } from '../src/core/rom.ts';
 import { installEditorPatches } from '../src/core/editorpatches.ts';
 import type { Package } from '../src/core/pkgreg.ts';
 import { ResultCache, RomFingerprint } from '../src/core/romdeps.ts';
@@ -128,14 +128,59 @@ export function* loadedProgressMaps(loads: OverworldLoads): Generator<void, Prog
   return out;
 }
 
+// the patch registry's blocks (SMWA) in a ROM image, [start, end) with their RATS tags
+const registryRanges = (d: Uint8Array): [number, number][] => new Rom(d.slice()).scanRats().filter((r) => [0x53, 0x4d, 0x57, 0x41].every((m, k) => d[r.start + 8 + k] === m)).map((r) => [r.start, r.start + 8 + r.size]);
+
 // bytes that differ between two ROM images (missing bytes count as 0), not counting `skip` and the patch
 // registry (SMWA): it is rewritten into the first free space after every change, so it moves around
 export function romDiff(a: Uint8Array, b: Uint8Array, skip: (i: number) => boolean = () => false): number {
-  const reg = (d: Uint8Array) => new Rom(d.slice()).scanRats().filter((r) => [0x53, 0x4d, 0x57, 0x41].every((m, k) => d[r.start + 8 + k] === m)).map((r) => [r.start, r.start + 8 + r.size]);
-  const regs = [...reg(a), ...reg(b)];
+  const regs = [...registryRanges(a), ...registryRanges(b)];
   let n = 0;
   for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0) && !skip(i) && !regs.some(([s, e]) => i >= s && i < e)) n++;
   return n;
+}
+
+// romDiff of two images in which the same free-space blocks may be at other places (free space is taken first
+// fit, so where a patch's code lands depends on the holes the ROM has then: a patch applied anew is not where a
+// fresh install puts it). `moved`: the blocks to match up, the PC of each one's RATS tag in `a` and in `b`. Such a
+// pair is compared with itself, payload for payload, and left out of the rest (as free space: what else is where
+// the other image has the block still counts). An address that points equally far into the two blocks of a pair
+// is no difference: a long one anywhere (the hijacks' JSL/JML, the block's own), a 16-bit one inside the blocks
+// (their own tables and jumps). Everything else is: other bytes, another size, a block that is not there
+export function romDiffMoved(a: Uint8Array, b: Uint8Array, moved: readonly (readonly [number, number])[], skip: (i: number) => boolean = () => false): number {
+  const len = Math.max(a.length, b.length);
+  const na = new Uint8Array(len), nb = new Uint8Array(len);
+  na.set(a); nb.set(b);
+  const ra = new Rom(a.slice()), rb = new Rom(b.slice());
+  const pairs: { a: number; b: number; size: number }[] = [];
+  let n = 0;
+  for (const [pa, pb] of moved) {
+    const sa = ra.isRatsAt(pa), sb = rb.isRatsAt(pb);
+    if (sa > 0) na.fill(0, pa, pa + 8 + sa);
+    if (sb > 0) nb.fill(0, pb, pb + 8 + sb);
+    if (sa > 0 && sa === sb) pairs.push({ a: pa + 8, b: pb + 8, size: sa });
+    else n += Math.max(sa, sb, 0) + 8;
+  }
+  // the `w` bytes at ia and ib: an address as far into a pair's block in `a` as into its block in `b`?
+  const value = (d: Uint8Array, i: number, w: number) => d[i] | (d[i + 1] << 8) | (w === 3 ? (d[i + 2] & 0x7f) << 16 : 0);
+  const base = (pc: number, w: number) => pcToSnes(pc) & (w === 3 ? 0x7fffff : 0xffff);
+  const into = (ia: number, ib: number, w: number) => pairs.some((p) => {
+    const oa = value(a, ia, w) - base(p.a, w), ob = value(b, ib, w) - base(p.b, w);
+    return oa === ob && oa >= 0 && oa <= p.size;
+  });
+  // the differing bytes of [ia, ia+size) and [ib, ib+size) that no such address of one of `widths` bytes covers
+  const count = (da: Uint8Array, ia: number, db: Uint8Array, ib: number, size: number, widths: number[], left: (i: number) => boolean) => {
+    let c = 0;
+    next: for (let i = 0; i < size; i++) {
+      if (da[ia + i] === db[ib + i] || left(ia + i)) continue;
+      for (const w of widths) for (let s = Math.max(0, i - w + 1); s <= i && s + w <= size; s++) if (into(ia + s, ib + s, w)) { i = s + w - 1; continue next; }
+      c++;
+    }
+    return c;
+  };
+  for (const p of pairs) n += count(a, p.a, b, p.b, p.size, [3, 2], () => false);
+  const regs = [...registryRanges(a), ...registryRanges(b)];
+  return n + count(na, 0, nb, 0, len, [3], (i) => skip(i) || regs.some(([s, e]) => i >= s && i < e));
 }
 
 // a package's record without what is new each install (its id, date, files' blob id, the patches' registry
