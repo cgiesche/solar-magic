@@ -663,10 +663,16 @@ export class Snes implements Bus {
         this.irqFlag = true;
         cpu.irqLine = true;
       }
-      if (this.ppu && this.line < 224) {
+      // The console's scanline 0 is not shown: the picture is its scanlines 1–224, the frame's rows 0–223. A row is
+      // drawn whole when its scanline starts, with the registers as the line before left them: HDMA is set up in
+      // scanline 0 and transfers at the end of every line for the next (its first entry is the top row's), and what
+      // the V-IRQ's handler of scanline V writes shows from the frame's row V on (#570).
+      if (this.ppu) {
         if (this.line === 0) this.hdmaInit();
-        this.hdmaLine();
-        this.ppu.renderLine(this.line);
+        else if (this.line <= 224) {
+          this.hdmaLine();
+          this.ppu.renderLine(this.line - 1);
+        }
       }
       const start = this.lineAt, target = start + MASTER_PER_LINE;
       this.lineAt = target;

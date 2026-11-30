@@ -16,6 +16,7 @@ const TESTS: readonly string[] = [
   'tools/testeditorpatches.ts',
   'tools/testfastrom.ts',
   'tools/testmemtiming.ts',
+  'tools/testppulines.ts',
   'tools/fastromsites.ts',
   'tools/testsave.ts',
   'tools/testlevelfile.ts',

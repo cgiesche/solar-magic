@@ -110,7 +110,7 @@ export class GameView {
       cellAt: (px, py) => (this.map && !this.moves.live ? this.cellAt(px, py) : null),
       box: (r) => {
         const y0 = this.cellY(r.y), y1 = this.cellY(Math.min(TITLE_ROWS - 1, r.y + r.h - 1));
-        return y0 < 0 || y1 < 0 ? null : { x: r.x * 8, y: y0, w: Math.min(r.w, TITLE_COLS - r.x) * 8, h: y1 + 8 - y0 };
+        return { x: r.x * 8, y: y0, w: Math.min(r.w, TITLE_COLS - r.x) * 8, h: y1 + 8 - y0 };
       },
       brush: () => this.brush,
       stamp: (x, y) => this.stamp(x, y),
@@ -508,16 +508,20 @@ export class GameView {
     this.surface.frames();
   }
 
-  // the canvas's pixel y of a tilemap row (-1: none)
+  // The lines of the tilemap's first row above the screen's top, by layer 3's scroll as the game set it: with the
+  // game's scroll of 0 one, the scanline 0's, which a console does not show (ppu.ts renderLine) – every row is a line
+  // higher than its number times 8, and the screen's last line is the first of the row below the screen.
+  private titleUp(): number { return (this.pic?.l3Scroll.y ?? 0) & 7; }
+  // the canvas's pixel y of a tilemap row (the row below the screen: where it is drawn whole, under the gap)
   private cellY(row: number): number {
-    return row < TITLE_SHOWN_ROWS ? row * 8 : row === TITLE_ROWS - 1 ? TITLE_SHOWN_ROWS * 8 + GAP : -1;
+    return row < TITLE_SHOWN_ROWS ? row * 8 - this.titleUp() : TITLE_SHOWN_ROWS * 8 + GAP;
   }
 
   // the cell at canvas pixel (px, py): the screen's rows, the row below it under the gap
   private cellAt(px: number, py: number): { x: number; y: number } | null {
     const x = Math.floor(px / 8);
     if (x < 0 || x >= TITLE_COLS || py < 0) return null;
-    if (py < TITLE_SHOWN_ROWS * 8) return { x, y: Math.floor(py / 8) };
+    if (py < TITLE_SHOWN_ROWS * 8) return { x, y: Math.min(TITLE_ROWS - 1, Math.floor((py + this.titleUp()) / 8)) };
     const below = TITLE_SHOWN_ROWS * 8 + GAP;
     return py >= below && py < below + 8 ? { x, y: TITLE_ROWS - 1 } : null;
   }

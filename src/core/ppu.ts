@@ -63,6 +63,10 @@ export class PPU {
     }
   }
 
+  // The frame's row y (0–223) is the console's scanline y + 1: its scanline 0 is not shown. At scanline V a BG shows
+  // its line V + VOFS – the frame's row y the line y + 1 + VOFS, so a game that wants a tilemap's first line at the top
+  // scrolls to -1 – and an OBJ the line V - 1 - Y of itself: one at Y begins in the frame's row Y. A BG's line r is in
+  // the same row as an OBJ at Y = r - VOFS - 1 (#570).
   renderLine(y: number): void {
     if (y >= 224) return;
     const s = this.snes;
@@ -160,7 +164,7 @@ export class PPU {
     const nba = r[0x0b + (bg >> 1)];
     const charBase = ((bg & 1 ? nba >> 4 : nba) & 0x0f) << 13;
     const hofs = this.hofs[bg], vofs = this.vofs[bg];
-    const yy = (y + vofs) & (tall ? 0x1ff : 0xff);
+    const yy = (y + 1 + vofs) & (tall ? 0x1ff : 0xff);
     const ty = yy >> 3, fy = yy & 7;
     const main = this.lineMain, prio = this.linePrio, sub = this.lineSub, sprio = this.subPrio, layerOf = this.mainMathOk;
     const tileBytes = bpp * 8;

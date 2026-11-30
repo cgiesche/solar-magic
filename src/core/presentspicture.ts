@@ -15,10 +15,8 @@
 // - The game's NMI in this game mode writes the BG mode (mode 1, as the picture needs it) and the scroll, from the
 //   layers' positions, every frame; the BG's tilemap and graphics addresses and the main screen
 //   stay as set. So the patch sets BG1's addresses and layer 1's Y position, which the title screen's load sets anew.
-//   The position is -1: the console's first line shown is a BG's second. (The editor's emulator shows a BG's first
-//   line there (#570), so the picture one line lower than the console and, at the top, the last line of the tilemap's last
-//   row. That row, which the console never shows, is written as the first row upside down: the line is the picture's
-//   first, twice.)
+//   The position is -1: the console's first line shown is a BG's second (ppu.ts renderLine), so the tilemap's first
+//   line is the screen's first and an OBJ at Y is at the picture's line Y.
 // - Of VRAM, the title screen's load writes anew the level's graphics ($0000–$1FFF), layer 3's tilemap ($5000–$5FFF)
 //   and the sprites' graphics ($6000–$7FFF); layer 3's graphics ($4000–$4FFF) are loaded once at power-on and
 //   $2000–$2FFF is left as it is. The picture takes only what is written anew: BG1's graphics are at $6000, where
@@ -493,12 +491,10 @@ function fitOfPicture(rom: Rom, { setup, by }: ReturnType<typeof presentsDrawing
 }
 
 // ---- writing ----
-// The tilemap as the game uploads it: BG1's whole, 32 rows. The rows below the screen are the first slot's first
-// tile, the last one the first row upside down (see above).
+// The tilemap as the game uploads it: BG1's whole, 32 rows. The rows below the screen are the first slot's first tile.
 function uploadedTilemap(tilemap: Uint16Array): Uint8Array {
   const map = new Uint16Array(PICTURE_COLS * MAP_ROWS).fill(PICTURE_FIRST_TILE), bytes = new Uint8Array(MAP_BYTES);
   map.set(tilemap);
-  for (let x = 0; x < PICTURE_COLS; x++) map[(MAP_ROWS - 1) * PICTURE_COLS + x] = tilemap[x] ^ PIC.flipY;
   map.forEach((v, i) => { bytes[i * 2] = v & 0xff; bytes[i * 2 + 1] = v >> 8; });
   return bytes;
 }

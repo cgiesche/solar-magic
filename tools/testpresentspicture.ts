@@ -83,14 +83,6 @@ function expected(pic: PresentsPicture, files: Map<number, Uint8Array>): Uint16A
   return out;
 }
 const SKIP = 0xffff; // a pixel of a colour the game writes: not compared
-// The picture's screen as the editor's emulator draws it: one line lower than the console (which shows a BG from its
-// second line on, the patch's scroll of -1 making that the picture's first), the top line the picture's first again.
-function emulated(want: Uint16Array): Uint16Array {
-  const out = new Uint16Array(W * H);
-  out.set(want.subarray(0, W * (H - 1)), W);
-  out.set(want.subarray(0, W));
-  return out;
-}
 // the pixels of a frame that are not `colours`: each colour is one of the frame's, and no two are the same one
 function wrongPixels(frame: Uint32Array, colours: Uint16Array): number {
   const as = new Map<number, number>(), back = new Map<number, number>();
@@ -165,7 +157,7 @@ check(same(GAME, [0x64]), `the game writes one of the palette's colours itself w
   check(tiles === 3 * SLOT_TILES, `the slots' files are BG1's tiles from ${PICTURE_FIRST_TILE.toString(16)} on (${tiles} of ${3 * SLOT_TILES} tiles)`);
   check(shown!.logo, 'the OBJ are on the main screen');
   // the screen: the clean game's logo where it has a pixel, the picture everywhere else
-  const want = emulated(expected(pic, files)), back = clean.frame[0];
+  const want = expected(pic, files), back = clean.frame[0];
   let logoPx = 0, logoBad = 0;
   const rest = r.frame.slice(), restWant = want.slice();
   for (let i = 0; i < W * H; i++) if (clean.frame[i] !== back) { logoPx++; if (r.frame[i] !== clean.frame[i]) logoBad++; rest[i] = rest[0]; restWant[i] = restWant[0]; }

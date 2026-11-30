@@ -57,10 +57,8 @@ export interface PictureView {
   vram: Uint8Array; // the machine's, with the picture put
   cgram: Uint8Array;
   charBase: number; // BG1's graphics in VRAM (bytes): a tilemap entry's tile 000
-  // The screen pixel of the tilemap's first entry's top left, by BG1's scroll as the game set it. The editor's PPU
-  // shows a BG's line `scroll + y` at the screen's line y, where a console shows `scroll + y + 1` (#570): with the
-  // patch's scroll of -1 the tilemap starts at line 1 here. When the PPU is put right, this is the one place to follow
-  // it – the page's cells are these.
+  // The screen pixel of the tilemap's first entry's top left, by BG1's scroll as the game set it: the screen's line y
+  // shows a BG's line `scroll + y + 1` (ppu.ts renderLine), so with the patch's scroll of -1 it is (0, 0).
   origin: { x: number; y: number };
 }
 
@@ -84,7 +82,7 @@ export function pictureView(emu: LevelEmulator, state: SnesState, pic?: Presents
     s.hook = hook;
   }
   return { frame: ppu.frame.slice(), shows, vram: s.vram.slice(), cgram: s.cgram.slice(), charBase: shows ? bg1Chars(s.ppuRegs) : PICTURE_CHARS,
-    origin: { x: -ppu.hofs[0] & 0xff, y: -ppu.vofs[0] & 0xff } };
+    origin: { x: -ppu.hofs[0] & 0xff, y: (-ppu.vofs[0] - 1) & 0xff } };
 }
 
 // ---- the tilemap's cells on the screen ----

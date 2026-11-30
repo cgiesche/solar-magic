@@ -57,6 +57,11 @@ export function owLayer3Grid(r: { wram: Uint8Array; ppuRegs: Uint8Array }): OwLa
   };
 }
 
+// The lines of the screen's first row of cells above the screen's top, on the screen as the game shows it (owScreen):
+// the screen's line y is layer 3's line `scroll + y + 1` (ppu.ts renderLine) – with the game's scroll of whole tiles
+// one, the scanline 0's, which a console does not show. Cell (c, r) is at the screen's (c * 8, r * 8 - this).
+export const owScreenCellsUp = (r: { wram: Uint8Array }): number => (get16(r.wram, RAM.layer3Y) + 1) & 7;
+
 // the levels and submaps (entries, lt3Users) as text: "level 105, Yoshi's Island"
 export function lt3UserText(users: number[]): string {
   return users.map((n) => (n < LEVEL_GFX_ENTRIES ? `level ${n.toString(16).toUpperCase().padStart(3, '0')}` : MAP_NAMES[n - submapGfxEntry(0)])).join(', ');

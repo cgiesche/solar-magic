@@ -67,18 +67,17 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
   check(same(presentsPicture(rom)!.tilemap, first.tilemap) && same(presentsPicture(rom)!.palette, first.palette), 'written and read back');
   const pr1 = presents(emu), after = pictureView(emu, pr1.state);
   check(after.shows && differing(before.frame, after.frame) === 0, `with it the screen shows what it showed (${differing(before.frame, after.frame)} pixels differ)`);
-  check(after.origin.x === 0 && after.origin.y === 1, `the tilemap's first entry is at the screen's (${after.origin.x}, ${after.origin.y}) in the editor's emulator (#570: a console's line 0)`);
+  check(after.origin.x === 0 && after.origin.y === 0, `the tilemap's first entry is at the screen's (${after.origin.x}, ${after.origin.y})`);
   const fit1 = keptPictureFit(emu);
   check(fit1.ok && same(keptGameWrites(emu).colours, [0x64]) && same(keptGameWrites(emu).tiles, writes.tiles), 'with a picture: one can be written, the game writes what it wrote');
 
   // the cells
-  check(pictureCellAt(after, 0, 0) === null, 'the screen\'s top line is no cell of the picture here (#570)');
-  const c0 = pictureCellAt(after, 0, 1), c1 = pictureCellAt(after, 255, 223), c2 = pictureCellAt(after, 17, 9);
+  const c0 = pictureCellAt(after, 0, 0), c1 = pictureCellAt(after, 255, 223), c2 = pictureCellAt(after, 17, 9);
   check(!!c0 && c0.x === 0 && c0.y === 0 && !!c1 && c1.x === 31 && c1.y === 27 && !!c2 && c2.x === 2 && c2.y === 1, 'a screen pixel\'s cell');
   check(pictureCellAt(after, 256, 5) === null && pictureCellAt(after, -1, 5) === null && pictureCellAt(after, 5, 224) === null, 'none off the screen');
   const b0 = pictureCellBox(after, { x: 2, y: 1, w: 3, h: 2 }), b1 = pictureCellBox(after, { x: 30, y: 27, w: 4, h: 4 });
-  check(!!b0 && same([b0.x, b0.y, b0.w, b0.h], [16, 9, 24, 16]), 'cells\' rectangle on the screen');
-  check(!!b1 && same([b1.x, b1.y, b1.w, b1.h], [240, 217, 16, 7]), 'as much of it as the screen shows');
+  check(!!b0 && same([b0.x, b0.y, b0.w, b0.h], [16, 8, 24, 16]), 'cells\' rectangle on the screen');
+  check(!!b1 && same([b1.x, b1.y, b1.w, b1.h], [240, 216, 16, 8]), 'as much of it as the screen shows');
 
   // a change written: the picture's bytes are not what the kept results read
   file(rom, 0x80, 1);
@@ -196,7 +195,6 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
     'written to the clean game: the patch installed, the files in the first slots, the others empty');
   check(reducedFiles(r).every((f, k) => same(gfxBytes(rom, nums[k])!.data, f)), 'the graphics files are the image\'s tiles');
   check(same(pic.palette, r.palette) && pic.time === 0x40 && pic.fadeIn === 0 && pic.fadeOut === 0, 'the palette is the image\'s; the time is the game\'s');
-  // (the editor's PPU shows the picture one line lower than a console, #570: the screen's line y is the image's y - 1)
   const view = pictureView(emu, presents(emu).state);
   let off = 0;
   for (let y = view.origin.y; y < 224; y++) for (let x = 0; x < 256; x++) if (view.frame[y * 256 + x] !== snesColorToRGBA(image[(y - view.origin.y) * 256 + x])) off++;

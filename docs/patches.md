@@ -639,9 +639,9 @@ editor's emulator boots through the screen for every look at the game: its boot,
 load give the game the picture's frames on top of their 2000 (`bootFrames`). The timing's bytes are not among the
 picture's own (`pictureDataMask`): after a change of them the page runs the game to the screen again.
 
-The editor's emulator draws a BG one line lower than the console (#570): there the picture starts at the screen's
-second line. The tilemap's last row, which the console never shows, is written as the first row upside down, so the
-emulator's top line is the picture's first.
+The patch scrolls layer 1 to Y -1: the console does not show its scanline 0, and at scanline V a BG shows its line
+V + scroll – so the tilemap's first line is the screen's first, and an OBJ at Y (shown from scanline Y + 1) is at the
+picture's line Y. The editor's emulator draws it so too (`src/core/ppu.ts`, `tools/testppulines.ts`).
 
 ### Level heights
 

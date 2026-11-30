@@ -11,10 +11,12 @@ import { OverworldEmulator, OverworldLoads } from '../src/core/overworld.ts';
 import { levelLayer3, setLevelLayer3 } from '../src/core/layer3gfx.ts';
 import { submapGfxEntry } from '../src/core/patches.ts';
 import { gfxBytes, importGfxFile } from '../src/core/gfxfiles.ts';
-import { layer3Word } from '../src/core/layer3map.ts';
+import { layer3Word, layer3CharBase } from '../src/core/layer3map.ts';
+import { TileCache, blit8 } from '../src/core/render.ts';
+import { PPU } from '../src/core/ppu.ts';
 import {
   submapLayer3, saveSubmapLayer3, owLayer3Grid, OW_L3_COLS, OW_L3_ROWS,
-  owL3GameWrites, borderStamp, submapBorderFile, submapLt3Target, ownBorderFile, takeBorder, resetBorder, owScreen,
+  owL3GameWrites, borderStamp, submapBorderFile, submapLt3Target, ownBorderFile, takeBorder, resetBorder, owScreen, owScreenCellsUp,
 } from '../src/core/owlayer3.ts';
 import { refusalOf } from '../src/core/owrefusal.ts';
 import { editorImage } from './fixture.ts';
@@ -123,6 +125,23 @@ const games = Array.from({ length: 7 }, (_, m) => screen(m));
   check(f.every((v, i) => v === again[i]), 'the same each time');
   const sp = owScreen(loads, 2, true);
   check(sp.some((v, i) => v !== f[i]), 'after the special world: its colors');
+  // where the border's cells are on it: the game's screen with layer 3 differs from the one without only in the
+  // border's pixels, drawn from the tilemap a line higher than a cell's row times 8 (owScreenCellsUp; #570)
+  loads.restore(2, 0, false);
+  const s = loads.emu.snes, ppu = new PPU(s);
+  s.ppu = ppu;
+  s.runFrame(); s.runFrame();
+  s.ppu = null;
+  const full = ppu.frame.slice(), r = loads.emu.load(2, 0), g = owLayer3Grid(r), tc = new TileCache(r.vram, r.cgram, layer3CharBase(r.ppuRegs));
+  const outside = (up: number) => {
+    const px = new Uint32Array(256 * 224);
+    for (let y = 0; y <= OW_L3_ROWS; y++) for (let x = 0; x < OW_L3_COLS; x++) { const i = g.entry(x, y); if (i >= 0) blit8(px, 256, 224, tc.get(layer3Word(r.vram, i), 2), x * 8, y * 8 - up); }
+    let diff = 0, out = 0;
+    for (let i = 0; i < px.length; i++) if (full[i] !== f[i]) { diff++; if (!px[i]) out++; }
+    return { diff, out };
+  };
+  const up = owScreenCellsUp(r), at = outside(up), low = outside(0);
+  check(up === 1 && at.diff > 1000 && at.out === 0 && low.out > 0, `the border's cells are ${up} line higher on the screen than their rows times 8: of the ${at.diff} pixels layer 3 changes, ${at.out} are outside the border drawn so (${low.out} with the rows at times 8)`);
 }
 
 if (bad) { console.log(`\n${bad} FAILED`); process.exit(1); }

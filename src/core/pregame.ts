@@ -162,7 +162,7 @@ export interface ScreenPicture {
   vram: Uint8Array;
   cgram: Uint8Array;
   charBase: number; // layer 3's graphics in VRAM (bytes)
-  l3Scroll: { x: number; y: number }; // layer 3's scroll as the game set it: the tilemap's pixel at the screen's top left
+  l3Scroll: { x: number; y: number }; // the tilemap's pixel at the screen's top left, by layer 3's scroll as the game set it (the screen's line y shows a BG's line `scroll + y + 1`: ppu.ts renderLine)
 }
 
 // A screen as the game draws it from the machine `state`, with `map` as the first screen of its layer 3 tilemap
@@ -182,5 +182,5 @@ export function screenPicture(emu: LevelEmulator, state: SnesState, map?: Uint16
     s.ppu = null;
     s.hook = hook;
   }
-  return { frame: ppu.frame.slice(), vram: s.vram.slice(), cgram: s.cgram.slice(), charBase: layer3CharBase(s.ppuRegs), l3Scroll: { x: ppu.hofs[2], y: ppu.vofs[2] } };
+  return { frame: ppu.frame.slice(), vram: s.vram.slice(), cgram: s.cgram.slice(), charBase: layer3CharBase(s.ppuRegs), l3Scroll: { x: ppu.hofs[2], y: (ppu.vofs[2] + 1) & 0x3ff } };
 }
