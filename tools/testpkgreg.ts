@@ -7,7 +7,7 @@ import { LevelEmulator } from '../src/core/levelemu.ts';
 import { map16Source } from '../src/core/render.ts';
 import { installEditorPatch, gfxEntry } from '../src/core/patches.ts';
 import { applyPatch, reapplyPatch } from '../src/core/patchapply.ts';
-import { listPatches } from '../src/core/patchreg.ts';
+import { listPatches, EDITOR_PATCH_KINDS } from '../src/core/patchreg.ts';
 import { loadProject, saveProject, emptyProject } from '../src/core/uberproject.ts';
 import { loadBlockProject, saveBlockProject, type BlockProject } from '../src/core/blocks.ts';
 import { importGfxFile } from '../src/core/gfxfiles.ts';
@@ -91,7 +91,7 @@ check(listPackages(rom).map((r) => r.id).join() === bId, 'A: record removed' + (
 // removing B too: projects and ExGFX gone, the ROM as before both packages
 await uninstallPackage(rom, bId, blank);
 check(!loadProject(rom) && !loadBlockProject(rom) && !gfxEntry(rom, 0x80) && !listPackages(rom).length, 'B: UberASM, blocks and ExGFX removed');
-check(listPatches(rom).every((p) => p.kind === 'vram' || p.kind === 'exanim' || p.kind === 'l2scroll' || p.kind === 'levelheight' || p.kind === 'layer3' || p.kind === 'owteleport' || p.kind === 'scrollfix'), 'no registry entries left but the editor\'s own');
+check(listPatches(rom).every((p) => EDITOR_PATCH_KINDS.has(p.kind)), 'no registry entries left but the editor\'s own');
 
 // a failing removal leaves the ROM unchanged
 {
