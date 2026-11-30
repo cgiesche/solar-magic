@@ -13,6 +13,10 @@
 //   or sharply (the nearest pixel: only colours the image has). To begin with sharply for an image of few colours
 //   (fewColours: pixel art), smoothly for every other. (Pixel art of whole blocks, 512×448 drawn 2×2, comes out
 //   pixel for pixel either way.)
+// - Dithering, for an image that does not fit the picture's palettes: none (every pixel the nearest colour of its
+//   tile's palette: flat steps), ordered (two colours mixed in a fixed pattern) or error diffusion (to begin with,
+//   for an image of more than 256 colours: a photograph; none for pixel art, whose flat areas stay flat). An image
+//   that fits is never dithered: the choice is not offered for it.
 // - The back area colour (the image's most frequent colour, black or the present picture's – to begin with the
 //   first, black where the screen has transparent pixels: an image with them, or one that does not fill the screen).
 // - Whether the present picture's graphics files that nothing else uses are removed from the ROM in the same edit (to
@@ -29,7 +33,7 @@ import { h, modal, toast, checkbox, select } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import { presentsPicture, PICTURE_SLOTS } from '../core/presentspicture.ts';
 import { keptGameColours, importPicture, importFileNumbers, pictureFilesLeft } from '../core/presentsedit.ts';
-import { reducePicture, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS, REDUCE_ROWS, type Reduced, type Placed, type PlaceSize } from '../core/picturereduce.ts';
+import { reducePicture, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS, REDUCE_ROWS, type Reduced, type Placed, type PlaceSize, type Dither } from '../core/picturereduce.ts';
 import { snesColorToRGBA } from '../core/gfx.ts';
 import { gfxName } from './gfx/map16tab.ts';
 import { htmlOf } from './coloredit.ts';
@@ -43,6 +47,7 @@ const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 const BACK_IMAGE = 0, BACK_BLACK = 1, BACK_PICTURE = 2; // where the back area colour is from
 const SIZE_FIT = 0, SIZE_FILL = -1; // the size chosen; a number above 0: that many pixels for one of the image's
 const FACTORS = 8; // the largest of those offered
+const DITHERS: Dither[] = ['none', 'ordered', 'diffusion'];
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const percent = (scale: number) => `${scale >= 0.1 ? Math.round(scale * 100) : (scale * 100).toFixed(1)} %`;
 
@@ -77,7 +82,8 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
   const { w: iw, h: ih } = img, larger = iw > W || ih > H, whole = iw === W && ih === H;
 
   // ---- what is chosen ----
-  let size = larger ? SIZE_FIT : 1, sharp = fewColours(img.rgba), remove = true;
+  const few = fewColours(img.rgba);
+  let size = larger ? SIZE_FIT : 1, sharp = few, dither: Dither = few ? 'none' : 'diffusion', remove = true;
   // The back area colour: until one is chosen the image's most frequent colour, which then costs its tiles no palette
   // entry – but black, the game's own, where the screen has transparent pixels (an image with them, one that does not
   // fill the screen): they show the back area colour, and a colour of the image there would swallow the image's own
@@ -98,16 +104,16 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
     }
     return p;
   };
-  // (the key of what the choices give; with `make` it is made where it is not there yet)
+  // What the choices give, where it is there already; with `make` it is made where it is not. (Without, the image is
+  // not placed either: quick beside the reduction, but not for an image of many megapixels scaled.)
   const made = (make: boolean): Made | undefined => {
-    // placing is quick beside reducing, but an image of many megapixels scaled is not: only where it may take time
     const p = make ? place() : placedOf.get(placeKey());
     if (!p) return undefined;
-    const backFrom = backChosen ?? (p.open ? BACK_BLACK : BACK_IMAGE), key = `${placeKey()}/${backFrom}`;
+    const backFrom = backChosen ?? (p.open ? BACK_BLACK : BACK_IMAGE), key = `${placeKey()}/${backFrom}/${dither}`;
     let m = madeOf.get(key);
     if (!m && make) {
       const { placed } = p;
-      const r = reducePicture(placed.rgba, { reserved, back: backFrom === BACK_BLACK ? 0 : backFrom === BACK_PICTURE ? had.palette[0] : null });
+      const r = reducePicture(placed.rgba, { reserved, back: backFrom === BACK_BLACK ? 0 : backFrom === BACK_PICTURE ? had.palette[0] : null, dither });
       // the image as it is put on the screen: its own colours, its transparent pixels left open
       const src = new Uint32Array(W * H);
       for (let i = 0; i < W * H; i++) src[i] = (placed.rgba[i * 4] | (placed.rgba[i * 4 + 1] << 8) | (placed.rgba[i * 4 + 2] << 16) | (placed.rgba[i * 4 + 3] << 24)) >>> 0;
@@ -197,6 +203,9 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
         h('label', null, 'Size'), keyed('size', select(sizeList, size, (v) => { size = v; again('size')(); })))] : []),
       ...(scaled() ? [h('div', { class: 'row', title: 'How the pixels of a scaled image are made. Smoothly: a pixel is the mean of the image\'s pixels it covers – for photographs and paintings; it makes colours the image does not have. Sharply: a pixel is the image\'s pixel at its middle (nearest neighbour) – for pixel art: only the image\'s own colours, hard edges; thin lines may go. To begin with: sharply for an image of at most 256 colours.' },
         h('label', null, 'Scaled'), keyed('sharp', select([[0, 'smoothly – the mean of the pixels covered'], [1, 'sharply – the nearest pixel, the image\'s colours only']], sharp ? 1 : 0, (v) => { sharp = v === 1; again('sharp')(); })))] : []),
+      // (not for a picture that fits: there is nothing to dither. While the picture is made the row stays as it was.)
+      ...(shown && !shown.r.exact ? [h('div', { class: 'row', title: 'How a pixel takes a colour where the image has more colours than the picture holds. None: the nearest colour of its tile\'s palette – smooth gradients become flat steps; flat areas stay flat. Ordered: two near colours of the palette mixed in a fixed pattern of 8×8 (Bayer). Error diffusion: what a pixel loses is passed on to the pixels after it (Floyd–Steinberg) – the smoothest for photographs. Either way within the same 8 palettes of 15 colours, one per tile; dithered tiles are seldom the same, so more tiles are stored (never more than the 7 files hold). To begin with: error diffusion for an image of more than 256 colours, none for others.' },
+        h('label', null, 'Dithering'), keyed('dither', select([[0, 'none – every pixel the nearest colour'], [1, 'ordered – a fixed pattern'], [2, 'error diffusion – the smoothest']], DITHERS.indexOf(dither), (v) => { dither = DITHERS[v]; again('dither')(); })))] : []),
       h('div', { class: 'row', title: 'The colour behind every tile: transparent pixels show it, and so does the screen beside an image that does not fill it. Pixels of this colour cost their tile no palette entry. To begin with: the image\'s most frequent colour; black where the screen has transparent pixels.' },
         h('label', null, 'Back area colour'), keyed('back', select([[BACK_IMAGE, 'the image\'s most frequent colour'], [BACK_BLACK, 'black'], [BACK_PICTURE, 'the present picture\'s']], backFrom, (v) => { backChosen = v; again('back')(); })),
         ...(shown ? [h('span', { class: 'pt-sw presents-import-back', style: `background:${htmlOf(shown.r.palette[0])}` })] : [])),
@@ -209,6 +218,8 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
     const parts: HTMLElement[] = [h('div', { class: `presents-import-views${was}` },
       h('figure', null, canvasOf(shown.src, 'The image as it is put on the screen'), h('figcaption', { class: 'hint' }, whole ? 'The image' : 'The image on the screen')),
       h('figure', null, canvasOf(shown.out, 'The picture as the game will show it'), h('figcaption', { class: 'hint', role: 'status' }, pending ? 'Making the picture for this choice …' : 'As the game will show it')))];
+    // (the choices right below the pictures they change)
+    parts.push(h('div', { class: 'presents-import-options' }, options));
     if (problem) parts.push(h('div', { class: 'warn-box' }, problem));
     {
       const r = shown.r, c = r.counts;
@@ -216,13 +227,12 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
         sizeFact(shown.placed),
         c.fileColours === c.colours || (c.transparent && c.fileColours + 1 === c.colours) ? `${count(c.colours, 'colour')}${whole || !shown.placed.resampled ? '' : ' on the screen'}.` : `${count(c.fileColours, 'colour')} ${whole || !shown.placed.resampled ? 'in the file' : 'on the screen'}, ${c.colours} rounded to the game's 15 bits.`,
         r.exact ? 'It fits: 8 palettes of 15 colours, each tile of 8×8 using one. Every pixel keeps its colour.'
-          : `It does not fit 8 palettes of 15 colours with one palette per 8×8 tile: reduced to ${count(c.used, 'colour')}. Changed: ${c.coloursChanged} of ${count(c.colours, 'colour')}, ${c.tilesChanged} of ${REDUCE_COLS * REDUCE_ROWS} tiles (${count(c.pixelsChanged, 'pixel')}). Nothing is dithered.`,
+          : `It does not fit 8 palettes of 15 colours with one palette per 8×8 tile: reduced to ${count(c.used, 'colour')}. Changed: ${c.coloursChanged} of ${count(c.colours, 'colour')}, ${c.tilesChanged} of ${REDUCE_COLS * REDUCE_ROWS} tiles (${count(c.pixelsChanged, 'pixel')}). ${r.dither === 'none' ? 'Not dithered: every pixel is the nearest colour of its tile\'s palette.' : `Dithered${r.dither === 'ordered' ? ' in a fixed pattern' : ' by error diffusion'}: near colours of a tile\'s palette are mixed for those between them.`}`,
         ...(c.transparent ? [`${count(c.transparent, 'transparent pixel')} ${c.transparent === 1 ? 'shows' : 'show'} the back area colour.`] : []),
-        `${count(c.tiles, 'different tile')} (the same and flipped ones stored once) in ${count(c.files, 'graphics file')} of 128 tiles: ${c.files} of the picture's ${PICTURE_SLOTS} slots, ${c.palettes} of its 8 palettes.`,
+        `${count(c.tiles, 'different tile')} (the same and flipped ones stored once${r.dither === 'none' ? '' : '; dithering makes more of them different'}) in ${count(c.files, 'graphics file')} of 128 tiles: ${c.files} of the picture's ${PICTURE_SLOTS} slots, ${c.palettes} of its 8 palettes.`,
       ];
       parts.push(h('ul', { class: `presents-import-facts${was}` }, facts.map((f) => h('li', null, f))));
     }
-    parts.push(h('div', { class: 'presents-import-options' }, options));
     {
       const freed = remove ? left.free : [];
       const fileList = nums.map((n) => `${gfxName(n)}${freed.includes(n) ? ' (new, under the number of a file removed)' : ' (new)'}`).join(', ');

@@ -407,7 +407,9 @@ label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .presents-import-views.pending canvas, .presents-import-facts.pending { opacity: .45; }
 .presents-import-facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .presents-import-options { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.presents-import-options .row { flex-wrap: wrap; max-width: 100%; }
+/* (a choice's label, dropdown and swatch wrap in a narrow window; a switch keeps its box beside its text) */
+.presents-import-options div.row { flex-wrap: wrap; max-width: 100%; }
+.presents-import-options label.row { align-items: flex-start; }
 .presents-import-options select { max-width: 100%; min-width: 0; }
 .presents-import-back { flex: none; width: 18px; height: 18px; }
 .presents-side .game-field .pt-slider { min-width: 0; }

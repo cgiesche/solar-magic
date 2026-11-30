@@ -2,7 +2,8 @@
 // pixel for pixel; one with too many colours comes back within the limits; the same tiles are stored once, flipped
 // ones too; a reserved colour is not used; transparent pixels show the back area colour; an image smaller than the
 // screen is put in its middle, a larger one fitted into the screen, filling it or cut to its middle, as asked; the
-// same image gives the same result.
+// same image gives the same result; dithered, an image that does not fit is nearer to itself seen from afar,
+// within the same limits.
 import { reducePicture, reducedFiles, reducedImage, placeImage, fewColours, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
 import { decodeTile, rgbToSnes } from '../src/core/gfx.ts';
 
@@ -260,6 +261,64 @@ function within(r: Reduced, what: string): Uint16Array {
   const r = reducePicture(photo.rgba, { reserved: RESERVED, back: 0 });
   within(r, 'a fitted image of 4:3');
   check(reducedImage(r).subarray(0, 16 * W).every((c) => c === 0), 'the back area colour above it');
+}
+
+{
+  // dithering (#575): within the same limits, the same every time, nearer to the image seen from afar, and not at
+  // all for an image that fits
+  // how far the screen is from the image where 4×4 pixels are seen as one: the mean difference of a channel (of 31)
+  const afar = (rgba: Uint8Array, out: Uint16Array): number => {
+    let e = 0, n = 0;
+    for (let by = 0; by < H; by += 4) for (let bx = 0; bx < W; bx += 4) for (let k = 0; k < 3; k++) {
+      let a = 0, b = 0;
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) { const i = (by + y) * W + bx + x; a += rgba[i * 4 + k] * 31 / 255; b += (out[i] >> (k * 5)) & 31; }
+      e += Math.abs(a - b) / 16; n++;
+    }
+    return e / n;
+  };
+  const full = (of: (x: number, y: number) => number[]) => { const out = new Uint8Array(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out.set([...of(x, y).map((v) => Math.max(0, Math.min(255, Math.round(v)))), 255], (y * W + x) * 4); return out; };
+  // a smooth gradient as a photograph has them (a sky), with all of a file's 24 bits; and one of every hue
+  const sky = full((x, y) => [30 + x * 0.25 + y * 0.35, 50 + x * 0.1 + y * 0.6, 120 + y * 0.5 - x * 0.15 + 20 * Math.sin(x / 40)]);
+  const hues = full((x, y) => [x, y * 255 / 223, (Math.sin(x / 23) * Math.cos(y / 17) + 1) * 127.5]);
+  for (const [name, rgba] of [['a sky', sky], ['every hue', hues]] as [string, Uint8Array][]) {
+    const none = reducePicture(rgba, { reserved: RESERVED, back: 0 }), plain = within(none, `${name}, not dithered`);
+    check(!none.exact && none.dither === 'none', `${name} does not fit (${none.counts.colours} colours)`);
+    const e0 = afar(rgba, plain);
+    for (const dither of ['ordered', 'diffusion'] as const) {
+      const t0 = performance.now(), r = reducePicture(rgba, { reserved: RESERVED, back: 0, dither }), ms = performance.now() - t0;
+      const out = within(r, `${name}, ${dither}`), e = afar(rgba, out);
+      check(r.dither === dither && same(r.palette, none.palette) && Array.from(r.tilemap).every((w, t) => ((w >> WORD.paletteShift) & 7) === ((none.tilemap[t] >> WORD.paletteShift) & 7)), `${name}, ${dither}: the palettes and each tile's palette are the ones without`);
+      check(e < e0, `${name}, ${dither}: nearer to the image seen from afar – a channel ${e.toFixed(3)} of 31 off instead of ${e0.toFixed(3)}`);
+      check(r.counts.tiles >= none.counts.tiles && r.counts.tiles <= CELLS, `${name}, ${dither}: ${r.counts.tiles} tiles instead of ${none.counts.tiles}, in ${r.counts.files} files`);
+      const again = reducePicture(rgba, { reserved: RESERVED, back: 0, dither });
+      check(same(again.palette, r.palette) && same(again.tiles, r.tiles) && same(again.tilemap, r.tilemap), `${name}, ${dither}: the same result twice (${Math.round(ms)} ms)`);
+      if (name === 'a sky') check(e < e0 * 0.75, `a sky, ${dither}: by a quarter and more`);
+    }
+  }
+  // an image that fits is not touched, whatever is asked – its colours with low bits of every kind
+  const fitting = full((x, y) => { const k = ((x >> 3) + (y >> 3) * 3) % 8, i = (x + y * 5) % 12; return [k * 30 + 7, i * 20 + 3, (k * 11 + i * 17) % 256]; });
+  const f0 = reducePicture(fitting, { reserved: RESERVED });
+  for (const dither of ['ordered', 'diffusion'] as const) {
+    const f = reducePicture(fitting, { reserved: RESERVED, dither });
+    check(f0.exact && f.exact && f.dither === 'none' && same(f.tiles, f0.tiles) && same(f.tilemap, f0.tilemap) && same(f.palette, f0.palette) && differing(reducedImage(f), rounded(fitting, 0)) === 0, `an image that fits is not dithered (${dither} asked): every pixel its colour`);
+  }
+  // transparent pixels stay the back area colour, also beside pixels that lose
+  const holed = hues.slice();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + y) % 7 === 0 || x < 20) holed[(y * W + x) * 4 + 3] = 0;
+  for (const dither of ['ordered', 'diffusion'] as const) {
+    const r = reducePicture(holed, { reserved: RESERVED, back: 0x1234, dither }), out = within(r, `transparent pixels, ${dither}`);
+    let wrong = 0;
+    for (let i = 0; i < W * H; i++) if (holed[i * 4 + 3] === 0 && out[i] !== 0x1234) wrong++;
+    check(wrong === 0 && r.dither === dither, `${dither}: a transparent pixel is the back area colour (${wrong} are not)`);
+  }
+  // a pixel is never a colour far from its nearest (more than 12 of 31 in a channel from what it is undithered)
+  const flat = full((x, y) => ((x >> 5) + (y >> 5)) % 2 ? [x, y, 200 - x / 2] : [96, 96, 96]);
+  for (const dither of ['ordered', 'diffusion'] as const) {
+    const r = reducePicture(flat, { reserved: RESERVED, back: 0, dither }), out = reducedImage(r), plain = reducedImage(reducePicture(flat, { reserved: RESERVED, back: 0 }));
+    let far = 0;
+    for (let i = 0; i < W * H; i++) { const a = plain[i], b = out[i]; let d = 0; for (const sh of [0, 5, 10]) d = Math.max(d, Math.abs(((a >> sh) & 31) - ((b >> sh) & 31))); if (d > 12) far++; }
+    check(far === 0, `${dither}: no pixel is a colour far from the nearest one (${far})`);
+  }
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }
