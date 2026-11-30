@@ -608,8 +608,15 @@ of a multiple of 256 – 2048 bytes, 8 ROM pages that hold nothing else: the edi
 emulated game by the pages read (`src/core/romdeps.ts`), and a stroke or a colour changes none that another byte
 is in. A picture is written into them in place. The game's setup gets to the hook at scanline 44 of
 its last frame and has until the NMI at 225; a slot's file takes 24 scanlines, the tilemap and the palette 12. So the
-screen comes in the frame the game's comes in – with a file in each of the seven slots it comes a frame later (the
+screen comes in the frame the game's comes in – with each of the seven slots loaded it comes a frame later (the
 screen is black a frame longer; the page says so).
+
+A slot without a file has no tiles of its own: BG1's graphics there are what VRAM holds – nothing defined at
+power-on on a console, a level's graphics after a reset. So where the tilemap names a tile of such a slot, the slot's
+word in the data is `$FFFF` instead of the "none" `$00FF` (`writePicture` decides it from the tilemap) and the patch
+clears the slot's 128 tiles, a DMA of a zero byte with a fixed address, in a file's 24 scanlines: the tile is an
+empty one, on the page and in the game (#571). A slot the tilemap does not name is left out and costs nothing – the
+game's logo as taken over loads one file.
 
 Where it goes, learned by emulation (`tools/testpresentspicture.ts`):
 
@@ -1204,7 +1211,7 @@ again.
   how the run ended, for the sync check; the game reads none of it); test `tools/testtitlemovement.ts`.
 * `src/core/presentspicture.ts`: Nintendo Presents' picture "SMWI" (before the patch's routine, with the address of
   its data: the slots' files, the fades and the time, the address of the game's logo as it was taken over, and the
-  address of the palette with the tilemap after it; the version byte is 3); test `tools/testpresentspicture.ts`.
+  address of the palette with the tilemap after it; the version byte is 4); test `tools/testpresentspicture.ts`.
 * `src/core/pkgreg.ts`, `src/ui/pkgtrack.ts`, `src/ui/packages.ts`: package registry "SMWK", observing,
   removing; the *Packages* tab.
 * `src/core/patchpkg.ts`: `.zip`, `patch.json`, defines.

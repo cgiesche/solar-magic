@@ -23,8 +23,8 @@ const W = 256, H = 224;
 // The palette's colours the game writes itself while the screen shows (gameColours): run from power-on once, and
 // again when a ROM byte the game read for it changed. (The picture's own bytes are left out, of the boot inside the
 // run too: the game reads them on the way, what is asked here is the same with another picture. The slots' numbers
-// lie in the ROM page of the patch's code, which is read whole: a slot's change asks again, a stroke or a colour does
-// not.)
+// lie in the ROM page of the patch's code, which is read whole: a slot's change asks again – and the first tile
+// painted of a slot without a file, which the slot's word says –, another stroke or a colour does not.)
 const PICTURE_DATA: LeftOut = { what: 'Nintendo Presents picture', mask: pictureDataMask, boot: true };
 const kept = new WeakMap<LevelEmulator, { gen: number; reads: RomReads; result: number[] }>();
 export function keptGameColours(emu: LevelEmulator): number[] {

@@ -72,18 +72,23 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   mask.forEach((v, i) => { if (v && !mask[i - 1]) runs.push([i, 0]); if (v) runs[runs.length - 1][1]++; });
   check(runs.length === 2 && runs[0][1] === PICTURE_SLOTS * 2 && runs[1][0] % 256 === 0 && runs[1][1] === 2048, `the picture's own bytes: the slots' numbers, and the palette and the tilemap in 8 pages of their own (${runs.map(([o, n]) => `${n} at ${o.toString(16)}`).join(', ')})`);
   check(pictureOnlyChange(emu, gen, mask), 'nothing changed: nothing but the picture');
-  changePicture(rom, (p) => { p.tilemap[5] = pictureTile(2, 9) | PIC.flipX; p.palette[0x21] = 0x1234; });
+  changePicture(rom, (p) => { p.tilemap[5] = pictureTile(0, 9) | PIC.flipX; p.palette[0x21] = 0x1234; });
   check(pictureOnlyChange(emu, gen, mask), 'a stroke and a colour written change the picture\'s bytes only');
   // (what the machine that showed the screen shows with the ROM's picture put is what the game shows now)
   check(differing(pictureView(emu, pr1.state, presentsPicture(rom)).frame, pictureView(emu, presents(emu).state).frame) === 0, 'and the machine from before shows the game\'s picture with them put');
   check(rom.gen > gen && keptGameColours(emu) === colours, 'a stroke and a colour written: what the game writes itself is not asked again for them');
+  // (a tile of a slot without a file: the game clears that slot then, which the slot's word says – the picture's bytes still)
+  changePicture(rom, (p) => { p.tilemap[6] = pictureTile(4, 3); });
+  check(pictureOnlyChange(emu, gen, mask) && differing(pictureView(emu, pr1.state, presentsPicture(rom)).frame, pictureView(emu, presents(emu).state).frame) === 0,
+    'a tile of a slot without a file painted: the picture\'s bytes only, and the machine from before shows the game\'s picture – an empty tile');
+  changePicture(rom, (p) => { p.tilemap[6] = pictureTile(0, 0); });
   // the back area colour shows as it is (the screen's colour math adds the fixed colour to it, which the patch leaves black)
   changePicture(rom, (p) => { p.palette[0] = 0x3ce4; });
   const back0 = pictureView(emu, presents(emu).state), put0 = pictureView(emu, pr1.state, presentsPicture(rom));
   check(back0.frame[200 * 256 + 200] === snesColorToRGBA(0x3ce4) && put0.frame[200 * 256 + 200] === snesColorToRGBA(0x3ce4), `the back area colour is the palette's colour 0, in the game and put (${(back0.frame[200 * 256 + 200] >>> 0).toString(16)}, ${(snesColorToRGBA(0x3ce4) >>> 0).toString(16)})`);
   const changed = changePicture(rom, (p) => { p.slots[2] = 0x80; });
   const back = presentsPicture(rom);
-  check(back.slots[2] === 0x80 && back.tilemap[5] === (pictureTile(2, 9) | PIC.flipX) && back.palette[0x21] === 0x1234 && same(changed.tilemap, back.tilemap), 'a change of the picture is written');
+  check(back.slots[2] === 0x80 && back.tilemap[5] === (pictureTile(0, 9) | PIC.flipX) && back.palette[0x21] === 0x1234 && same(changed.tilemap, back.tilemap), 'a change of the picture is written');
   check(pictureOnlyChange(emu, gen, mask), 'a slot\'s file too');
   { const g = rom.gen, m = pictureDataMask(rom); file(rom, 0x81, 2); check(!pictureOnlyChange(emu, g, m), 'a graphics file imported is not the picture\'s bytes'); }
   {
@@ -119,7 +124,7 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   files[6] = f82;
   const put = pictureView(emuA, stateA, b, files);
   check(differing(put.frame, viewB.frame) === 0, `the other picture in the machine of the first: the screen the game shows with it written (${differing(put.frame, viewB.frame)} pixels differ)`);
-  // (a slot without a file keeps what the machine had there: only the slots with one are the game's)
+  // (compared: the slots with a file – one without is empty tiles when put, and what VRAM held where the game left it out)
   const slotBytes = (v: { vram: Uint8Array; charBase: number }, k: number) => Array.from({ length: SLOT_BYTES }, (_, i) => v.vram[(v.charBase + pictureTile(k, 0) * 32 + i) & 0xffff]);
   check(put.charBase === viewB.charBase && [1, 6, 4].every((k) => same(slotBytes(put, k), slotBytes(viewB, k))), 'the slots\' files in VRAM as the game has them');
   const again = pictureView(emuA, stateA);

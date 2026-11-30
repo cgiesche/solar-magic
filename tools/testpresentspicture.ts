@@ -19,7 +19,7 @@ import { decodeTile } from '../src/core/gfx.ts';
 import { reachScreens } from '../src/core/pregame.ts';
 import { drive } from '../src/core/drive.ts';
 import { gamePictureOf } from '../src/core/presents.ts';
-import { emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, fitsPictureSlot, pictureTile,
+import { emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, putPicture, slotPainted, slotsLoaded, fitsPictureSlot, pictureTile,
   fadeInBrightness, fadeOutBrightness, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { GFX_NONE } from '../src/core/patches.ts';
 import { editorImage, cleanImage } from './fixture.ts';
@@ -45,11 +45,13 @@ interface Run {
   frames: number[]; // every frame's picture from power-on (its pixels' checksum), until the screen goes off for the title screen's load
   objs: boolean; // OBJ on the main screen, in the middle of the screen's frames
 }
-function run(rom: Rom): Run {
+// (`vram`: what VRAM holds at power-on – on a console nothing defined; the emulator's is empty)
+function run(rom: Rom, vram = 0): Run {
   const s = new Snes(rom.data), ppu = new PPU(s), w = s.wram, sound: string[] = [], ports: string[] = [];
   s.ppu = ppu;
   s.hook = { onWramWrite: (a, v) => { if ((a === RAM.sfxRequest || a === RAM.musicRequest) && v && w[RAM.gameMode] < GM.title) sound.push(`${a.toString(16)}=${v}`); } };
   s.powerOn();
+  if (vram) s.vram.fill(vram);
   let first = -1, time = 0, frame: Uint32Array | null = null, state: SnesState | null = null, torn = 0, key = '', loading = false;
   const bright: number[] = [], frames: number[] = [];
   let lit = -1, objs = false;
@@ -248,6 +250,44 @@ const GAME_TIME = presentsPicture(fresh()).time;
   check(!res4.made && res4.file === res3.file, 'reset again: the same file, none made');
 }
 
+// ---- slots without a file (#571) ----
+// VRAM is not defined at power-on (and holds a level's graphics after a reset): run with VRAM full of something, a
+// tile of a slot without a file is an empty one where the tilemap names it – the game clears that slot –, and a slot
+// the tilemap does not name is left out, at no cost.
+{
+  const rom = fresh(), pic = presentsPicture(rom), px = (p: ReturnType<typeof shownPicture>, k: number) => p.tiles.subarray(pictureTile(k, 0) * 64, pictureTile(k + 1, 0) * 64);
+  const g0 = run(rom, 0xa5), s0 = shownPicture(g0.state);
+  check(g0.first === opened.first && same(g0.frame, opened.frame) && px(s0, 2).some((v) => v) && slotsLoaded(pic) === 1,
+    'the ROM as opened, VRAM full of something at power-on: the screen is the same in the same frame – the six slots without a file are left out, their tiles what VRAM holds');
+  // a tile of the third slot, which has no file, painted in a corner
+  pic.tilemap[0] = pictureTile(2, 5) | (3 << PIC.paletteShift);
+  writePicture(rom, pic);
+  const back = presentsPicture(rom);
+  check(samePicture(back, pic) && back.slots[2] === GFX_NONE && slotPainted(pic, 2) && !slotPainted(pic, 3) && slotsLoaded(pic) === 2, 'a tile of a slot without a file painted: the picture read back, the slot still without a file');
+  const g1 = run(rom, 0xa5), s1 = shownPicture(g1.state);
+  let lit = 0;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (g1.frame[y * W + x] !== g1.frame[8 * W]) lit++;
+  check(px(s1, 2).every((v) => v === 0) && lit === 0 && px(s1, 3).some((v) => v) && same(px(s1, 0), px(s0, 0)) && g1.first === opened.first && g1.time === opened.time,
+    'emulated with VRAM full of something: the slot\'s tiles are empty and the painted cell shows the back area colour; a slot not named is left as it was; the screen comes in the same frame');
+  check(sameMachine(without.title, run(rom).title), 'the title screen after it is the machine it was');
+  // the editor's view of it: a slot without a file put into a machine is empty tiles
+  const s = new Snes(rom.data);
+  s.loadState(g0.state);
+  putPicture(s, rom, pic);
+  const put = shownPicture(s.saveState());
+  check(px(put, 2).every((v) => v === 0) && px(put, 3).every((v) => v === 0) && same(px(put, 0), px(s0, 0)) && same(put.tilemap, pic.tilemap), 'put into a machine (the page\'s picture): the slots without a file are empty tiles');
+  // the tile painted over again: the slot is left out again
+  pic.tilemap[0] = pictureTile(0, 0);
+  writePicture(rom, pic);
+  check(same(rom.data, fresh().data), 'the tile painted over: the ROM is as opened, byte for byte');
+  // every slot without a file named: seven slots loaded, a frame more
+  for (let k = 1; k < PICTURE_SLOTS; k++) pic.tilemap[k] = pictureTile(k, 0);
+  writePicture(rom, pic);
+  const g2 = run(rom, 0xa5), s2 = shownPicture(g2.state);
+  check(slotsLoaded(pic) === PICTURE_SLOTS && g2.first === opened.first && g2.time === opened.time + 1 && Array.from({ length: PICTURE_SLOTS - 1 }, (_, k) => k + 1).every((k) => px(s2, k).every((v) => v === 0)),
+    `a tile of each of the six slots without a file: all cleared, the screen black a frame longer before it shows, as with seven files (${g2.time} frames in the game mode)`);
+}
+
 // ---- the hook's other use ----
 // The game runs its code at $0093EA again when a new file's intro level is set up: the patch does nothing there. A
 // new file played from the title screen into the intro level is the same machine as without the patch.
@@ -273,6 +313,8 @@ const GAME_TIME = presentsPicture(fresh()).time;
 for (const n of [6, PICTURE_SLOTS]) {
   const rom = fresh(), { pic } = testPicture(rom);
   pic.slots = pic.slots.map((_, k) => (k < n ? pic.slots[0] : GFX_NONE));
+  // (no tile of a slot without a file: that slot would be cleared, which takes a file's time)
+  pic.tilemap = pic.tilemap.map((e) => (((e & PIC.tile) - PICTURE_FIRST_TILE) / SLOT_TILES < n ? e : (e & ~PIC.tile) | pictureTile(0, e & 0x7f)));
   writePicture(rom, pic);
   const r = run(rom), late = n === PICTURE_SLOTS ? 1 : 0;
   check(r.first === without.first && r.time === without.time + late && r.sound === without.sound && sameMachine(without.title, r.title),

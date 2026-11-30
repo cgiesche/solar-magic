@@ -22,7 +22,7 @@ import type { App } from './app.ts';
 import { h, toast } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
-import { presentsPicture, resetPicture, gamePicture, fitsPictureSlot, pictureDataMask, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
+import { presentsPicture, resetPicture, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
   SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture } from '../core/presentspicture.ts';
 import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
   type PictureView, type PictureBrush } from '../core/presentsedit.ts';
@@ -218,7 +218,7 @@ export class PictureEditor {
     const t = e & PIC.tile, pic = this.pic;
     if (t < PICTURE_FIRST_TILE) return `tile ${hex(t)} of the game's sprite graphics, not the picture's`;
     const k = Math.floor((t - PICTURE_FIRST_TILE) / SLOT_TILES), n = pic?.slots[k] ?? GFX_NONE;
-    return `slot ${k + 1}${n === GFX_NONE ? ' (no file)' : ` (${gfxName(n)})`} tile ${hex((t - PICTURE_FIRST_TILE) % SLOT_TILES)}`;
+    return `slot ${k + 1}${n === GFX_NONE ? ' (no file: an empty tile)' : ` (${gfxName(n)})`} tile ${hex((t - PICTURE_FIRST_TILE) % SLOT_TILES)}`;
   }
   private cellStatus(c: { x: number; y: number } | null): void {
     if (!this.map || !this.host.painting()) return;
@@ -288,15 +288,15 @@ export class PictureEditor {
       this.about(`${kind.about}: a picture of 32×28 tiles with graphics files in ${PICTURE_SLOTS} slots and a palette of its own, drawn by the editor's patch “${PICTURE_PATCH_NAME}”. To begin with it is the game's logo. Paint it here, draw its tiles in the graphics workspace, or make it from an image.`),
       h('div', { class: 'panel-title' }, 'Time'), ...this.timeFields(pic, play),
       h('div', { class: 'panel-title' }, 'Graphics slots'),
-      this.about(`${PICTURE_SLOTS} slots of ${hex(SLOT_TILES)} tiles each: uncompressed 4bpp graphics files (ExGFX), as a level's slots take them. A slot's tiles are the tilemap's ${hex(SLOT_TILES)} after the slot before's.`)];
+      this.about(`${PICTURE_SLOTS} slots of ${hex(SLOT_TILES)} tiles each: uncompressed 4bpp graphics files (ExGFX), as a level's slots take them. A slot's tiles are the tilemap's ${hex(SLOT_TILES)} after the slot before's; without a file they are empty tiles.`)];
     pic.slots.forEach((n, k) => {
       const first = PICTURE_FIRST_TILE + k * SLOT_TILES, range = `${hex(first, 3)}–${hex(first + SLOT_TILES - 1, 3)}`;
-      const file = n === GFX_NONE ? h('span', { class: 'hint' }, 'no file')
+      const file = n === GFX_NONE ? h('span', { class: 'hint', title: slotPainted(pic, k) ? 'No file: the picture has tiles of this slot, which the game clears – they are empty tiles' : 'No file: the picture has no tile of this slot, the game leaves it out' }, slotPainted(pic, k) ? 'no file – empty tiles' : 'no file')
         : h('a', { href: '#', class: 'mt-slot-file', title: `Open ${gfxName(n)} in the graphics workspace (sheet and pixel editor)`, onclick: (e: Event) => { e.preventDefault(); app.showGfxFile(n); } }, gfxName(n));
       out.push(h('div', { class: 'prop game-field', title: `Slot ${k + 1}: the tilemap's tiles ${range}` }, h('label', null, `Slot ${k + 1}`, h('span', { class: 'hint mono' }, ` ${range}`)), file,
         h('button', { title: `Choose slot ${k + 1}'s graphics file`, onclick: () => void this.chooseSlot(k) }, 'Choose …')));
     });
-    if (pic.slots.every((n) => n !== GFX_NONE)) out.push(this.about('With a file in every slot the game needs a frame more to load the picture: the screen is black a frame longer before it shows.'));
+    if (slotsLoaded(pic) === PICTURE_SLOTS) out.push(this.about(`With every slot loaded – a file, or tiles of a slot without one in the picture, which the game clears – the game needs a frame more to set the screen up: it is black a frame longer before it shows.`));
     out.push(h('div', { class: 'panel-title' }, 'From an image'),
       this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written.'),
       h('div', { class: 'prop game-field' }, this.importButton()),

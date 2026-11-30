@@ -26,6 +26,10 @@
 //   writes a few tiles anew every frame (where the player's tiles go in a level) – not the picture's. The slots are
 //   the 896 tiles after them, three in the rest of the sprites' graphics and four, past VRAM's end, at $0000–$1FFF.
 //   896 tiles: every tile of the screen may be another.
+//   A slot without a file has no tiles of its own: what VRAM holds there – on a console nothing defined at power-on,
+//   after a reset a level's graphics. Where the tilemap names such a tile, the patch clears the slot's tiles (a DMA of
+//   a zero byte, the scanlines of a file's upload), so that tile is an empty one; a slot the tilemap does not name
+//   is left out and costs nothing (the game's logo as taken over: one file, six slots left out).
 // - The tilemap is at $5C00: the fourth screen of layer 3's tilemap, which the game has on the sub screen (colour
 //   math on the back area colour) showing its first.
 // - The palette is CGRAM's first half, the 8 BG palettes; its colour 0 is the back area colour. The screen's colour
@@ -42,9 +46,10 @@
 // no page that holds anything else.)
 //
 // All of it is uploaded by DMA from the ROM as it is stored, nothing unpacked: the game's setup has about 180
-// scanlines left in its last frame when it gets to the hook, a slot's file takes 24 of them, the tilemap and the
-// palette 12. So the screen comes in the frame the game's comes in – but with a file in each of the seven slots,
-// which is a frame more: the screen is then black a frame longer before it shows (tools/testpresentspicture.ts).
+// scanlines left in its last frame when it gets to the hook, a slot's file (or its clearing) takes 24 of them, the
+// tilemap and the palette 12. So the screen comes in the frame the game's comes in – but with each of the seven slots
+// loaded (slotsLoaded), which is a frame more: the screen is then black a frame longer before it shows
+// (tools/testpresentspicture.ts).
 //
 // The picture's timing (CONTEXT.md "Timing"): a fade in, the time at full brightness (16 bit) and a fade out, each in
 // frames. The game counts one byte down in its routine of the game mode that shows the screen ($00940F: DEC $1DF5 :
@@ -84,7 +89,7 @@ export const PIC = { tile: 0x03ff, palette: 0x1c00, paletteShift: 10, priority: 
 export const pictureTile = (slot: number, tile: number): number => PICTURE_FIRST_TILE + slot * SLOT_TILES + tile;
 
 export interface PresentsPicture {
-  slots: number[]; // PICTURE_SLOTS graphics file numbers (GFX_NONE: none – its tiles are what VRAM has there)
+  slots: number[]; // PICTURE_SLOTS graphics file numbers (GFX_NONE: none – its tiles are empty where the tilemap names one)
   palette: Uint16Array; // PICTURE_COLOURS colours (15 bit)
   tilemap: Uint16Array; // PICTURE_COLS × PICTURE_ROWS entries, row by row (PIC: tile, palette, priority, flips)
   // the timing, in frames:
@@ -117,7 +122,7 @@ export function fitsPictureSlot(rom: Rom, num: number): boolean {
 // ---- the patch ----
 const HOOK = 0x0093ea; // LDA #$01 : STA $0D9B : LDA #$20 – in the game's setup of the screen, after its palette upload
 const MAGIC = [0x53, 0x4d, 0x57, 0x49]; // "SMWI"
-const VERSION = 3;
+const VERSION = 4;
 // The timing's hook: the game's routine of the game mode that shows the screen, whole – DEC timer : BNE + : JSR load
 // : INC game mode : + RTS. The hook takes the first two instructions; the patch goes on at the others.
 const TICK = 0x00940f, TICK_LOAD = TICK + 5, TICK_NEXT = TICK + 8, TICK_RTS = TICK + 11;
@@ -125,7 +130,9 @@ export const PRESENTS_TICK = TICK; // where the game counts a frame of its time 
 const FULL = 0x0f; // the screen's full brightness
 const HEADER = 8; // before the routine: the magic, the version, the data's address
 // the data, in the patch's free space
-const D_SLOTS = 0;
+// the slots: each a graphics file's number, GFX_NONE (left out) or SLOT_CLEAR (no file, its tiles cleared: the
+// tilemap names one – writePicture says which of the two a slot without a file is)
+const D_SLOTS = 0, SLOT_CLEAR = 0xffff;
 // after them the timing – the fades, the time –, the game's logo kept (a block of its own; 0: none yet), and where
 // the palette is, with the tilemap after it
 const D_FADE_IN = D_SLOTS + PICTURE_SLOTS * 2, D_FADE_OUT = D_FADE_IN + 1, D_TIME = D_FADE_IN + 2, D_GAME = D_TIME + 2, D_OWN = D_GAME + 3;
@@ -194,12 +201,20 @@ Picture:
   LDA.l Slots,x : TAX
   SEP #$20
   CPX #${hx(GFX_NONE)} : BEQ .next
+  CPX #${hx(SLOT_CLEAR)} : BEQ .clear
   LDA.l !GfxFlags,x : CMP #${hx(RAW_4BPP, 2)} : BNE .next   ; (not 4bpp stored raw: left out)
   LDA.l !GfxLo,x : STA $4302
   LDA.l !GfxHi,x : STA $4303
   LDA.l !GfxBk,x : STA $4304
   LDX #${hx(SLOT_BYTES)} : STX $4305
   LDX #$1801 : STX $4300
+  LDA #$01 : STA $420B
+  BRA .next
+.clear                      ; no file, and the tilemap names a tile of the slot: its tiles empty (a zero byte, its address fixed)
+  LDX.w #.zero : STX $4302
+  LDA.b #.zero>>16 : STA $4304
+  LDX #${hx(SLOT_BYTES)} : STX $4305
+  LDX #$1809 : STX $4300
   LDA #$01 : STA $420B
 .next
   PLY : INY : INY
@@ -235,6 +250,8 @@ Picture:
   RTL
 .vram
   dw ${Array.from({ length: PICTURE_SLOTS }, (_, k) => hx(slotVram(k))).join(', ')}
+.zero
+  db $00
 
 ; A frame of the screen, in place of the game's count (A, X/Y 8; X and Y are not kept: the game's routine has none).
 ; It returns into the game's routine, in the bank the game runs it in: after the hook, where the game goes on (its
@@ -359,7 +376,7 @@ export function presentsPicture(rom: Rom): PresentsPicture {
   const d = data(rom), pic = emptyPicture(rom.r16(d + D_TIME)), o = own(rom, d);
   pic.fadeIn = rom.r8(d + D_FADE_IN);
   pic.fadeOut = rom.r8(d + D_FADE_OUT);
-  pic.slots = pic.slots.map((_, k) => rom.r16(d + D_SLOTS + k * 2));
+  pic.slots = pic.slots.map((_, k) => { const n = rom.r16(d + D_SLOTS + k * 2); return n === SLOT_CLEAR ? GFX_NONE : n; });
   for (let i = 0; i < PICTURE_COLOURS; i++) pic.palette[i] = rom.r16(o + OWN_PALETTE + i * 2);
   for (let i = 0; i < CELLS; i++) pic.tilemap[i] = rom.r16(o + OWN_MAP + i * 2);
   return pic;
@@ -420,6 +437,15 @@ function checkPicture(rom: Rom, pic: PresentsPicture): void {
   });
 }
 
+// Whether the tilemap names a tile of slot `k`.
+export function slotPainted(pic: Pick<PresentsPicture, 'tilemap'>, k: number): boolean {
+  const first = pictureTile(k, 0);
+  return pic.tilemap.some((e) => { const t = e & PIC.tile; return t >= first && t < first + SLOT_TILES; });
+}
+// The slots the game loads when it sets the screen up: those with a file, and those without one of which the tilemap
+// names a tile – cleared, so that the tile is an empty one. (All PICTURE_SLOTS of them: the screen comes a frame later.)
+export const slotsLoaded = (pic: PresentsPicture): number => pic.slots.filter((n, k) => n !== GFX_NONE || slotPainted(pic, k)).length;
+
 // Writes the picture. Throws what is none (a slot's file that does not fit, a timing out of range) – then nothing of
 // the ROM is changed.
 export function writePicture(rom: Rom, pic: PresentsPicture): void {
@@ -428,7 +454,7 @@ export function writePicture(rom: Rom, pic: PresentsPicture): void {
   rom.w8(d + D_FADE_IN, pic.fadeIn);
   rom.w8(d + D_FADE_OUT, pic.fadeOut);
   rom.w16(d + D_TIME, pic.time);
-  pic.slots.forEach((n, k) => rom.w16(d + D_SLOTS + k * 2, n));
+  pic.slots.forEach((n, k) => rom.w16(d + D_SLOTS + k * 2, n === GFX_NONE && slotPainted(pic, k) ? SLOT_CLEAR : n));
   const pal = new Uint8Array(PICTURE_COLOURS * 2);
   pic.palette.forEach((c, i) => { pal[i * 2] = c & 0xff; pal[i * 2 + 1] = (c >> 8) & 0x7f; });
   rom.writeAt(snesToPc(o + OWN_PALETTE), pal);
@@ -499,16 +525,16 @@ export function shownPicture(st: SnesState): ShownPicture {
 
 // A picture put into a machine on Nintendo Presents, as the game would have it there had the ROM this picture: the
 // tilemap, the palette (the fixed colour's source in RAM at black, as the patch leaves it) and the slots' files –
-// `files`: a slot's file as bytes instead of the ROM's (a file not in the ROM yet; null or none: the ROM's). For a
-// picture drawn before it is written (a stroke being painted, a picture about to be imported).
+// `files`: a slot's file as bytes instead of the ROM's (a file not in the ROM yet; null or none: the ROM's). A slot
+// without a file has empty tiles: what the game shows of it – it clears the slot once the tilemap names a tile of it.
+// For a picture drawn before it is written (a stroke being painted, a picture about to be imported).
 export function putPicture(s: Snes, rom: Rom, pic: PresentsPicture, files: (Uint8Array | null)[] = []): void {
   const regs = s.ppuRegs, vram = s.vram, map = bg1Map(regs), chars = bg1Chars(regs);
   uploadedTilemap(pic.tilemap).forEach((v, i) => { vram[(map + i) & 0xffff] = v; });
   pic.slots.forEach((n, k) => {
     const bytes = files[k] ?? (n === GFX_NONE ? null : gfxBytes(rom, n)?.data ?? null);
-    if (!bytes) return;
     const at = chars + pictureTile(k, 0) * 32;
-    for (let i = 0; i < SLOT_BYTES; i++) vram[(at + i) & 0xffff] = bytes[i] ?? 0; // (past VRAM's end: at its start)
+    for (let i = 0; i < SLOT_BYTES; i++) vram[(at + i) & 0xffff] = bytes?.[i] ?? 0; // (past VRAM's end: at its start)
   });
   pic.palette.forEach((c, i) => { s.cgram[i * 2] = c & 0xff; s.cgram[i * 2 + 1] = (c >> 8) & 0x7f; });
   s.wram[RAM.backdrop] = s.wram[RAM.backdrop + 1] = 0;
