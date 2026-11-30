@@ -109,6 +109,9 @@ export const RAM = {
   entranceAction: 0x192a, // what Mario does when he enters (pipe, door, …)
   levelMusic: 0x0dda, // song of the level; the game doesn't restart it when the next level has the same
   sfxRequest: 0x1dfc, // a sound effect the game asks the sound driver to play (one of its ports: Nintendo Presents' coin)
+  // The sound driver's ports in RAM, sent every frame and cleared: $1DF9, $1DFA and $1DFC take a sound effect's number
+  // ($1DFB between them the song's – musicRequest). sfxPorts + 1, + 2 and + 4 are the three (SOUND_PORTS).
+  sfxPorts: 0x1df8,
   musicRequest: 0x1dfb, // a song the game asks the sound driver to play (0: none; MUSIC_FADE fades the song out)
   amkSong: 0x1b000, // AddmusicK's current song ($7FB000, its !FreeRAM)
   stripeEnd: 0x1837b, stripes: 0x1837d, // the stripe buffer the game uploads to VRAM ($7F837D), its used length (16 bit)

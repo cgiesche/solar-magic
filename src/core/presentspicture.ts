@@ -60,6 +60,13 @@
 // the game's next mode takes the last step and goes on as it does; a fade out of 0 frames is the game's own). The
 // brightness of a frame is computed from the count (fadeInBrightness, fadeOutBrightness), not stepped. With no fades
 // and the time the game counts the screen is, frame for frame, the game's.
+//
+// The picture's sound (CONTEXT.md "Sound"): the game asks its sound driver for a sound effect while it sets the screen
+// up (its coin) – a number written to one of the driver's ports in RAM, which the game's NMI sends the driver when the
+// screen comes. That code is left as it is. The first hook runs after it and before that NMI: where the picture has a
+// sound of its own, or none, the patch clears what the game asked the three sound effect ports for and asks for its
+// own. So it holds with any sound driver that keeps the game's ports (AddmusicK does), whatever it made of the game's
+// code; "the game's sound" is the patch doing nothing.
 
 import type { LevelEmulator } from './levelemu.ts';
 import type { Rom, RomRange } from './rom.ts';
@@ -95,11 +102,25 @@ export interface PresentsPicture {
   // the timing, in frames:
   fadeIn: number; // the frames the screen takes from black to full brightness (0–MAX_FADE; 0: none, as the game)
   time: number; // the frames at full brightness before the game goes on (1–MAX_TIME)
+  sound: PresentsSound; // the sound effect asked for as the screen comes
   fadeOut: number; // the frames the screen takes to black after it (0–MAX_FADE; 0: the game's own fade)
 }
 // (The time's limit is a minute: the editor runs the game from power-on to its title screen for every look it takes at
 // the game – bootFrames –, and the frames of this screen are run with it.)
 export const MAX_FADE = 255, MAX_TIME = 3600;
+
+// The picture's sound: the game's own (what the game's code asks for – in the clean game its coin), none, or a sound
+// effect by its port and number. The ports are the sound driver's three of sound effects, named by their RAM address
+// as the community names them; a number is the driver's (1–MAX_SOUND: which there are depends on the driver – the
+// game's own, or AddmusicK with the music project's sound effects).
+export type SoundPort = '1DF9' | '1DFA' | '1DFC';
+export const SOUND_PORTS: SoundPort[] = ['1DF9', '1DFA', '1DFC'];
+export const MAX_SOUND = 0xff;
+export type PresentsSound = 'game' | 'none' | { port: SoundPort; num: number };
+export const sameSound = (a: PresentsSound, b: PresentsSound): boolean =>
+  typeof a === 'string' || typeof b === 'string' ? a === b : a.port === b.port && a.num === b.num;
+// a port's place after RAM.sfxPorts (1, 2, 4), as the patch's data has it
+const portOffset = (p: SoundPort): number => parseInt(p, 16) - RAM.sfxPorts;
 
 // The game's own screen as a picture, as it was taken over when the patch was installed (presents.ts gamePictureOf:
 // learned from the emulated clean game) and is kept in the ROM: the logo's tiles as a graphics file for the first
@@ -110,7 +131,7 @@ const CELLS = PICTURE_COLS * PICTURE_ROWS;
 
 // A picture of nothing: no files, every tile the first slot's first, a black palette, no fades.
 export function emptyPicture(time: number): PresentsPicture {
-  return { slots: new Array<number>(PICTURE_SLOTS).fill(GFX_NONE), palette: new Uint16Array(PICTURE_COLOURS), tilemap: new Uint16Array(CELLS).fill(PICTURE_FIRST_TILE), fadeIn: 0, time, fadeOut: 0 };
+  return { slots: new Array<number>(PICTURE_SLOTS).fill(GFX_NONE), palette: new Uint16Array(PICTURE_COLOURS), tilemap: new Uint16Array(CELLS).fill(PICTURE_FIRST_TILE), fadeIn: 0, time, fadeOut: 0, sound: 'game' };
 }
 
 // a file a slot can take: 4bpp graphics of 128 tiles, stored raw (as the editor stores every 4bpp file)
@@ -122,7 +143,7 @@ export function fitsPictureSlot(rom: Rom, num: number): boolean {
 // ---- the patch ----
 const HOOK = 0x0093ea; // LDA #$01 : STA $0D9B : LDA #$20 – in the game's setup of the screen, after its palette upload
 const MAGIC = [0x53, 0x4d, 0x57, 0x49]; // "SMWI"
-const VERSION = 4;
+const VERSION = 5;
 // The timing's hook: the game's routine of the game mode that shows the screen, whole – DEC timer : BNE + : JSR load
 // : INC game mode : + RTS. The hook takes the first two instructions; the patch goes on at the others.
 const TICK = 0x00940f, TICK_LOAD = TICK + 5, TICK_NEXT = TICK + 8, TICK_RTS = TICK + 11;
@@ -136,6 +157,9 @@ const D_SLOTS = 0, SLOT_CLEAR = 0xffff;
 // after them the timing – the fades, the time –, the game's logo kept (a block of its own; 0: none yet), and where
 // the palette is, with the tilemap after it
 const D_FADE_IN = D_SLOTS + PICTURE_SLOTS * 2, D_FADE_OUT = D_FADE_IN + 1, D_TIME = D_FADE_IN + 2, D_GAME = D_TIME + 2, D_OWN = D_GAME + 3;
+// and the sound: the port (0: the game's sound, nothing done; else its place after RAM.sfxPorts) and the number asked
+// of it (0: none)
+const D_SOUND_PORT = D_OWN + 3, D_SOUND = D_SOUND_PORT + 1;
 const OWN_PALETTE = 0, OWN_MAP = PICTURE_COLOURS * 2;
 // VRAM (word addresses): BG1's graphics, the slots (those after the third past VRAM's end, at its start), the tilemap
 const CHAR_BASE = 0x6000, MAP_VRAM = 0x5c00;
@@ -167,6 +191,7 @@ lorom
 !Brightness = ${hx(RAM.brightness)}
 !Frames = ${hx(RAM.presentsFrames)}       ; the frames counted of the fade or of the time (16 bit)
 !Phase = ${hx(RAM.presentsPhase)}        ; 0: fading in, 1: the time, 2: fading out
+!SfxPorts = ${hx(RAM.sfxPorts)}     ; the sound driver's ports: a sound effect's number at +1, +2 and +4
 
 org ${hx(HOOK, 6)}   ; LDA #$01 : STA ${hx(RAM.irqNmiCommand)} : LDA #$20 (A, X/Y 8; X, Y: the main and sub screen the game sets next)
   JSL Picture
@@ -190,6 +215,11 @@ Picture:
   STZ !Brightness            ; fading in: from black
 +
   PHX : PHY
+  LDA.l SoundPort : BEQ +    ; 0: the game's sound, as its code asked for it
+  TAX
+${SOUND_PORTS.map((p) => `  STZ !SfxPorts+${portOffset(p)}`).join('\n')}
+  LDA.l Sound : STA.w !SfxPorts,x   ; the picture's (0: none)
++
   LDA #$80 : STA $2115
   REP #$10
   LDY #$0000
@@ -327,6 +357,10 @@ Time:
 Game:
   dl $000000
   dl Palette
+SoundPort:
+  db $00
+Sound:
+  db $00
   fillbyte $00 : fill align 256   ; the palette and the tilemap: pages of 256 bytes of their own
 Palette:
   fill ${PICTURE_COLOURS * 2}
@@ -388,6 +422,8 @@ export function presentsPicture(rom: Rom): PresentsPicture {
   const d = data(rom), pic = emptyPicture(rom.r16(d + D_TIME)), o = own(rom, d);
   pic.fadeIn = rom.r8(d + D_FADE_IN);
   pic.fadeOut = rom.r8(d + D_FADE_OUT);
+  const port = SOUND_PORTS.find((p) => portOffset(p) === rom.r8(d + D_SOUND_PORT)), num = rom.r8(d + D_SOUND);
+  pic.sound = !port ? 'game' : num ? { port, num } : 'none';
   pic.slots = pic.slots.map((_, k) => { const n = rom.r16(d + D_SLOTS + k * 2); return n === SLOT_CLEAR ? GFX_NONE : n; });
   for (let i = 0; i < PICTURE_COLOURS; i++) pic.palette[i] = rom.r16(o + OWN_PALETTE + i * 2);
   for (let i = 0; i < CELLS; i++) pic.tilemap[i] = rom.r16(o + OWN_MAP + i * 2);
@@ -443,6 +479,8 @@ function checkPicture(rom: Rom, pic: PresentsPicture): void {
   const frames = (v: number, min: number, max: number) => Number.isInteger(v) && v >= min && v <= max;
   if (!frames(pic.fadeIn, 0, MAX_FADE) || !frames(pic.fadeOut, 0, MAX_FADE)) throw new Error(`A fade is 0–${MAX_FADE} frames`);
   if (!frames(pic.time, 1, MAX_TIME)) throw new Error(`The time is 1–${MAX_TIME} frames`);
+  const snd = pic.sound;
+  if (typeof snd !== 'string' && !(SOUND_PORTS.includes(snd.port) && frames(snd.num, 1, MAX_SOUND))) throw new Error(`A sound effect is a number 01–${MAX_SOUND.toString(16).toUpperCase()} of port ${SOUND_PORTS.join(', ')}`);
   if (pic.slots.length !== PICTURE_SLOTS || pic.palette.length !== PICTURE_COLOURS || pic.tilemap.length !== CELLS) throw new Error('Not a Nintendo Presents picture');
   pic.slots.forEach((n, k) => {
     if (n !== GFX_NONE && !fitsPictureSlot(rom, n)) throw new Error(`Slot ${k + 1}: ${gfxHex(n)} is not an uncompressed 4bpp graphics file of ${SLOT_TILES} tiles`);
@@ -466,6 +504,9 @@ export function writePicture(rom: Rom, pic: PresentsPicture): void {
   rom.w8(d + D_FADE_IN, pic.fadeIn);
   rom.w8(d + D_FADE_OUT, pic.fadeOut);
   rom.w16(d + D_TIME, pic.time);
+  const snd = pic.sound;
+  rom.w8(d + D_SOUND_PORT, snd === 'game' ? 0 : portOffset(snd === 'none' ? SOUND_PORTS[0] : snd.port));
+  rom.w8(d + D_SOUND, typeof snd === 'string' ? 0 : snd.num);
   pic.slots.forEach((n, k) => rom.w16(d + D_SLOTS + k * 2, n === GFX_NONE && slotPainted(pic, k) ? SLOT_CLEAR : n));
   const pal = new Uint8Array(PICTURE_COLOURS * 2);
   pic.palette.forEach((c, i) => { pal[i * 2] = c & 0xff; pal[i * 2 + 1] = (c >> 8) & 0x7f; });

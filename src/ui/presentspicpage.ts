@@ -12,6 +12,8 @@
 //   to the file in the graphics workspace – where the logo's tiles are drawn.
 // - The timing (CONTEXT.md "Timing"): the fade in, the time and the fade out in frames, with the seconds beside, and
 //   the game's own again.
+// - The sound (CONTEXT.md "Sound"): the game's own, none, or a sound effect of one of the sound driver's ports by its
+//   number; heard where the screen is played.
 // - "Reset to the game's logo": the picture the ROM began with again, one ROM edit.
 //
 // The picture shown is the emulated game's: the machine that shows the screen, with the ROM's picture put (while a
@@ -19,11 +21,12 @@
 // again (presentsedit.ts pictureOnlyChange).
 
 import type { App } from './app.ts';
-import { h, toast, modal, checkbox } from './dom.ts';
+import { h, toast, modal, checkbox, select } from './dom.ts';
+import { loadMusicProject } from '../core/music.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
-import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
-  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture } from '../core/presentspicture.ts';
+import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, sameSound, SOUND_PORTS, MAX_SOUND, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
+  SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PresentsSound } from '../core/presentspicture.ts';
 import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
   pictureFiles, pictureFilesLeft, resetToLogo, type PictureView, type PictureBrush, type PictureFilesLeft } from '../core/presentsedit.ts';
 import { gameScreenKind } from '../core/pregame.ts';
@@ -274,6 +277,32 @@ export class PictureEditor {
     ];
   }
 
+  // The sound: whose it is – the game's, none, or one of the sound driver's ports –, and for a port the sound
+  // effect's number (hex); a change is one ROM edit, after which the game is run to the screen again.
+  private soundFields(pic: PresentsPicture): HTMLElement[] {
+    const snd = pic.sound, hx = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+    const say = (s: PresentsSound) => (s === 'game' ? 'the game\'s sound' : s === 'none' ? 'no sound' : `sound $${s.port} ${hx(s.num)}`);
+    const set = (s: PresentsSound) => { if (!sameSound(s, snd)) this.edit(say(s), (p) => { p.sound = s; }); };
+    const kinds: PresentsSound[] = ['game', 'none', ...SOUND_PORTS.map((port) => ({ port, num: typeof snd === 'string' ? 1 : snd.num }))];
+    const now = typeof snd === 'string' ? kinds.indexOf(snd) : 2 + SOUND_PORTS.indexOf(snd.port);
+    const which = select(kinds.map((k, i) => [i, k === 'game' ? 'The game\'s' : k === 'none' ? 'None' : `Port $${k.port}`]), now, (i) => set(kinds[i]));
+    const out: HTMLElement[] = [h('div', { class: 'prop game-field', title: 'The sound effect the game asks its sound driver for as the screen comes: the game\'s own (its coin, or what a patch made of it), none, or one by its port and number' }, h('label', null, 'Sound'), which)];
+    if (typeof snd !== 'string') {
+      const inp = h('input', { type: 'text', value: hx(snd.num), class: 'game-num mono', maxlength: 2, spellcheck: false });
+      inp.addEventListener('change', () => {
+        const v = /^[0-9a-f]{1,2}$/i.test(inp.value.trim()) ? parseInt(inp.value.trim(), 16) : 0;
+        if (v >= 1 && v <= MAX_SOUND) set({ port: snd.port, num: v }); else inp.value = hx(snd.num);
+      });
+      // (a sound effect of the music project with this number: its name)
+      let name = '';
+      try { name = loadMusicProject(this.host.app.rom)?.sfx.find((x) => x.bank === snd.port && x.num === snd.num)?.name ?? ''; } catch { /* no names */ }
+      out.push(h('div', { class: 'prop game-field', title: `The sound effect's number in port $${snd.port} (hex, 01–${hx(MAX_SOUND)})` }, h('label', null, 'Number'), inp, name ? h('span', { class: 'hint' }, name) : null));
+    }
+    out.push(this.about(typeof snd === 'string' ? 'The sound effect played as the screen comes. “Play” above plays the screen with it.'
+      : 'Which numbers a port has is the sound driver\'s: the game\'s own sound effects, with AddmusicK also the music project\'s. A number the driver does not have plays nothing or something else. “Play” above plays the screen with it.'));
+    return out;
+  }
+
   // the Paint tab: the brush chosen from BG1's tiles as the machine has them
   paintPanel(side: HTMLElement): HTMLElement[] {
     this.sheetPixels = 0;
@@ -305,6 +334,7 @@ export class PictureEditor {
     const out: HTMLElement[] = [h('div', { class: 'panel-title' }, kind.name),
       this.about(`${kind.about}: a picture of 32×28 tiles with graphics files in ${PICTURE_SLOTS} slots and a palette of its own, drawn by the editor's patch “${PICTURE_PATCH_NAME}”. To begin with it is the game's logo. Paint it here, draw its tiles in the graphics workspace, or make it from an image.`),
       h('div', { class: 'panel-title' }, 'Time'), ...this.timeFields(pic, play),
+      h('div', { class: 'panel-title' }, 'Sound'), ...this.soundFields(pic),
       h('div', { class: 'panel-title' }, 'Graphics slots'),
       this.about(`${PICTURE_SLOTS} slots of ${hex(SLOT_TILES)} tiles each: uncompressed 4bpp graphics files (ExGFX), as a level's slots take them. A slot's tiles are the tilemap's ${hex(SLOT_TILES)} after the slot before's; without a file they are empty tiles.`)];
     pic.slots.forEach((n, k) => {
@@ -316,10 +346,10 @@ export class PictureEditor {
     });
     if (slotsLoaded(pic) === PICTURE_SLOTS) out.push(this.about(`With every slot loaded – a file, or tiles of a slot without one in the picture, which the game clears – the game needs a frame more to set the screen up: it is black a frame longer before it shows.`));
     out.push(h('div', { class: 'panel-title' }, 'From an image'),
-      this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written, with the graphics files of the present picture that are removed.'),
+      this.about('An image file replaces the picture – its tilemap, palette and slots; the fades, the time and the sound stay. Chosen here or dropped on the page; shown before it is written, with the graphics files of the present picture that are removed.'),
       h('div', { class: 'prop game-field' }, this.importButton()),
       h('div', { class: 'panel-title' }, 'The game\'s logo'),
-      this.about('The picture as the ROM began with it: the game\'s logo on its black screen – the tilemap, the palette and the logo\'s tiles in the first slot. The fades and the time stay. Graphics files the picture has now that nothing else uses can be removed with it: asked first.'),
+      this.about('The picture as the ROM began with it: the game\'s logo on its black screen – the tilemap, the palette and the logo\'s tiles in the first slot. The fades, the time and the sound stay. Graphics files the picture has now that nothing else uses can be removed with it: asked first.'),
       h('div', { class: 'prop game-field' }, h('button', { title: 'The picture is the game\'s logo again: one ROM edit, undone as one. The logo\'s tiles are taken from a graphics file that still has them, else written to a new ExGFX file. Where the picture has graphics files that nothing else uses, a dialog asks whether they are removed too.', onclick: () => this.reset() }, 'Reset to the game\'s logo')));
     return out;
   }

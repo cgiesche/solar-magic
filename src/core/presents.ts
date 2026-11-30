@@ -9,6 +9,7 @@
 import type { LevelEmulator } from './levelemu.ts';
 import { Snes } from './snes.ts';
 import { PPU } from './ppu.ts';
+import { Apu, apuReady } from './apu.ts';
 import { snesToPc } from './rom.ts';
 import { GM, RAM } from './ram.ts';
 import { decodeTile, encodeTile } from './gfx.ts';
@@ -93,7 +94,9 @@ function shownObjs(s: Snes, col: Uint8Array): Int8Array {
 // The screen played as the game shows it: the way to it run on a machine of its own, a frame at a time, drawn – from
 // the way's start (power-on) until the screen is black after it: the game has left the screen's game mode and the
 // display's brightness is 0 or the display off (the fade to black is the next game mode's, in the clean game all of
-// it; then the display goes off for the title screen's load). For its time: nothing is skipped.
+// it; then the display goes off for the title screen's load). For its time: nothing is skipped. With `sound` – and the sound
+// emulator loaded (apu.ts) – the machine has the sound unit: the game sends it its driver and what it asks of it, and
+// each frame's samples are `audio`.
 export class PresentsPlay {
   readonly ppu: PPU;
   frames = 0; // the frames run
@@ -102,12 +105,15 @@ export class PresentsPlay {
   ended = false; // the game has left the screen and the screen is black
   private s: Snes;
   private screen: ReachedScreen;
-  constructor(emu: LevelEmulator, screen: ReachedScreen) {
+  get audio(): Int16Array | null { return this.s.audio; } // the latest frame's samples (stereo, APU_RATE)
+  get hasSound(): boolean { return this.s.apu !== null; }
+  constructor(emu: LevelEmulator, screen: ReachedScreen, sound = false) {
     const path = screen.path;
     if (!path) throw new Error('The game is not run to this screen');
     this.screen = screen;
     const s = this.s = new Snes(emu.rom.data);
     s.overlay = emu.overlay;
+    if (sound && apuReady()) s.apu = new Apu();
     if (path.from) s.loadState(path.from); else s.powerOn();
     s.joy1 = 0;
     if (path.sram) s.sram.set(path.sram.subarray(0, s.sram.length));

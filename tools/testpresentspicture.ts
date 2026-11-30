@@ -19,7 +19,7 @@ import { decodeTile } from '../src/core/gfx.ts';
 import { reachScreens } from '../src/core/pregame.ts';
 import { drive } from '../src/core/drive.ts';
 import { gamePictureOf } from '../src/core/presents.ts';
-import { emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, putPicture, slotPainted, slotsLoaded, fitsPictureSlot, pictureTile,
+import { sameSound, type PresentsSound, emptyPicture, writePicture, resetPicture, presentsPicture, gamePicture, picturePatch, gameColours, shownPicture, putPicture, slotPainted, slotsLoaded, fitsPictureSlot, pictureTile,
   fadeInBrightness, fadeOutBrightness, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { GFX_NONE } from '../src/core/patches.ts';
 import { editorImage, cleanImage } from './fixture.ts';
@@ -384,6 +384,43 @@ for (const [name, asm] of [
   writePicture(rom, pic);
   const r = run(rom);
   check(snd.ok && samePictureShown(r.state, pic) && r.sound === without.sound, `beside a patch of the sound's code at $0093C0: the picture shows, the sound is asked for ${snd.errors.join(' ')}`);
+}
+
+// the sound: the game's to begin with; none, or a sound effect of one of the driver's three ports in its place –
+// what the driver is sent while the screen shows; the rest of the screen and the title screen after it the same
+{
+  // the numbers the driver's four ports were sent while the screen showed ('…|…|…|…': $1DF9, $1DFA, $1DFB, $1DFC)
+  const sent = (r: Run) => [0, 1, 2, 3].map((p) => [...new Set(r.ports.split(' ').map((f) => Number(f.split('.')[p])).filter(Boolean))].join(',')).join('|');
+  const game = sent(without);
+  const rom = fresh(), at = rom.data.slice();
+  check(presentsPicture(rom).sound === 'game' && /^\|\|\|\d+$/.test(game) && sent(run(rom)) === game, `to begin with the sound is the game's: the driver is sent ${game}`);
+  const cases: [PresentsSound, string][] = [['none', '|||'], [{ port: '1DF9', num: 0x10 }, '16|||'], [{ port: '1DFA', num: 1 }, '|1||'], [{ port: '1DFC', num: 0x1d }, '|||29'], ['game', game]];
+  for (const [sound, want] of cases) {
+    const pic = presentsPicture(rom);
+    pic.sound = sound;
+    writePicture(rom, pic);
+    const r = run(rom), what = typeof sound === 'string' ? sound : `$${sound.port} ${sound.num.toString(16)}`;
+    check(sameSound(presentsPicture(rom).sound, sound) && sent(r) === want, `sound ${what}: read back, the driver is sent ${sent(r)}`);
+    check(r.time === without.time && r.first === without.first && same(r.bright, without.bright) && same(r.frame, without.frame) && sameMachine(without.title, r.title),
+      `sound ${what}: the screen, its time and the title screen after it are the same`);
+  }
+  check(same(rom.data, at), 'the game\'s sound again: the ROM as it was');
+  const pic = presentsPicture(rom);
+  for (const bad of [{ port: '1DFB', num: 1 }, { port: '1DFC', num: 0 }, { port: '1DFC', num: 0x100 }]) {
+    let refused = false;
+    try { writePicture(rom, { ...pic, sound: bad as PresentsSound }); } catch { refused = true; }
+    check(refused && same(rom.data, at), `a sound $${bad.port} ${bad.num.toString(16)} is refused, nothing written`);
+  }
+}
+// beside a patch of the sound's code: the picture's own sound is the one played, none is none
+{
+  const rom = fresh();
+  applyPatch(rom, { name: 'Sound at $0093C0', main: 'a.asm', kind: 'patch', files: new Map([['a.asm', 'lorom\norg $0093C0\n  JSL Snd\n  NOP\nfreecode\nSnd:\n  LDA #$01 : STA $1DFC\n  RTL\n']]) });
+  const pic = presentsPicture(rom);
+  pic.sound = { port: '1DF9', num: 5 };
+  writePicture(rom, pic);
+  const r = run(rom), sfx = r.ports.split(' ').map((f) => f.split('.'));
+  check(sfx.some((f) => f[0] === '5') && sfx.every((f) => f[3] === '0'), 'beside a patch of the sound\'s code at $0093C0: the picture\'s sound is sent, the game\'s is not');
 }
 
 if (bad) { console.log(`${bad} FAILED`); process.exit(1); }

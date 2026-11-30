@@ -1,7 +1,7 @@
 // The Game workspace's Nintendo Presents page (CONTEXT.md): the screen as the game shows it, which is a picture the
 // editor's patch draws (CONTEXT.md "Picture") – to begin with the game's logo –, and beside it the picture's editor
 // (presentspicpage.ts) in tabs (ADR 0015: what is worked with now): "Picture" – the time and the fades, with a button
-// that plays the screen as the game shows it, the graphics slots, the picture from an image, the reset to the game's
+// that plays the screen as the game shows it and sounds, the sound, the graphics slots, the picture from an image, the reset to the game's
 // logo –, "Paint" and "Palette". On every tab the mouse paints the tilemap on the screen with the brush.
 
 import type { App } from './app.ts';
@@ -13,10 +13,13 @@ import { PictureEditor } from './presentspicpage.ts';
 import { isImageFile } from './presentsimport.ts';
 import { PAINT_HINT } from './brushsurface.ts';
 import { PresentsPlay } from '../core/presents.ts';
+import { apuReady, loadApu } from '../core/apu.ts';
+import { AudioOut } from './audio.ts';
 import { hidePickerPreview } from './pickerview.ts';
 
 const W = 256, H = 224;
 const FPS = 60.0988; // the game's frames per second
+const AUDIO_LEAD = 1800; // sample pairs a play keeps queued at first (~56 ms; grows after underruns)
 const BLACK_MS = 400; // how long a play's last frame – the black screen it ends on – stays before the picture is back
 type Tab = 'picture' | 'paint' | 'palette';
 const TABS: { id: Tab; label: string; title: string }[] = [
@@ -40,7 +43,8 @@ export class PresentsPage {
   private screen: ReachedScreen | null = null;
   private picture: PictureEditor; // the picture's editor: its tabs (presentspicpage.ts)
   private tab: Tab = 'picture';
-  private play: { run: PresentsPlay; raf: number; last: number; acc: number; ended: number | null } | null = null; // (ended: when the play's last frame was put on the canvas)
+  private play: { run: PresentsPlay; audio: AudioOut; raf: number; last: number; acc: number; ended: number | null } | null = null; // (ended: when the play's last frame was put on the canvas)
+  private starting: AudioOut | null = null; // a play waiting for the sound emulator to load: its audio output
   private playButton = h('button', { onclick: () => (this.play ? this.stopPlay() : this.startPlay()) });
 
   constructor(host: PresentsHost) {
@@ -101,7 +105,9 @@ export class PresentsPage {
   // the page left, or shown anew: a stroke is dropped, the play ends
   leave(): void {
     this.picture.leave();
-    if (this.play) { cancelAnimationFrame(this.play.raf); this.play = null; this.labelPlay(); }
+    this.starting?.close();
+    this.starting = null;
+    if (this.play) { cancelAnimationFrame(this.play.raf); this.play.audio.close(); this.play = null; this.labelPlay(); }
   }
   // the picture's size on the screen changed (the workspace's zoom): the brush's frames follow
   zoomed(): void { this.picture.surface.frames(); }
@@ -134,13 +140,20 @@ export class PresentsPage {
   // ---- the screen played ----
   private labelPlay(): void {
     this.playButton.replaceChildren(...(this.play ? ['Stop'] : iconLabel('play', 'Play')));
-    this.playButton.title = this.play ? 'Stop (Esc): back to the picture' : 'Plays the screen as the game shows it from power-on, in its time, until it has faded to black (without sound)';
+    this.playButton.title = this.play ? 'Stop (Esc): back to the picture' : 'Plays the screen as the game shows it from power-on, in its time and with its sound, until it has faded to black';
   }
+  // (the audio output must begin within the click; the sound emulator loads once – without it the play is silent)
   private startPlay(): void {
-    if (!this.emu || !this.screen || this.play) return;
+    if (!this.emu || !this.screen || this.play || this.starting) return;
+    const audio = this.starting = new AudioOut(AUDIO_LEAD);
+    const go = () => { if (this.starting === audio) { this.starting = null; this.beginPlay(audio); } };
+    if (apuReady()) go(); else loadApu().catch(() => undefined).then(go);
+  }
+  private beginPlay(audio: AudioOut): void {
+    if (!this.emu || !this.screen || this.play || !this.host.shown()) { audio.close(); return; }
     try {
-      this.play = { run: new PresentsPlay(this.emu, this.screen), raf: 0, last: performance.now(), acc: 0, ended: null };
-    } catch (e) { toast(String(e instanceof Error ? e.message : e), 'error'); return; }
+      this.play = { run: new PresentsPlay(this.emu, this.screen, true), audio, raf: 0, last: performance.now(), acc: 0, ended: null };
+    } catch (e) { audio.close(); toast(String(e instanceof Error ? e.message : e), 'error'); return; }
     this.picture.leave();
     this.labelPlay();
     this.picture.surface.frames();
@@ -149,6 +162,7 @@ export class PresentsPage {
   private stopPlay(note = PAINT_HINT): void {
     if (!this.play) return;
     cancelAnimationFrame(this.play.raf);
+    this.play.audio.close();
     this.play = null;
     this.labelPlay();
     this.draw();
@@ -161,8 +175,17 @@ export class PresentsPage {
     p.acc = Math.min(4, p.acc + (now - p.last) * FPS / 1000);
     p.last = now;
     let ran = false;
+    const frame = (): boolean => {
+      if (!p.run.frame()) return false;
+      if (p.run.audio) p.audio.push(p.run.audio);
+      return ran = true;
+    };
     try {
-      for (; p.acc >= 1; p.acc--) { if (!p.run.frame()) break; ran = true; }
+      if (p.audio.ready && p.run.hasSound) {
+        // paced by the audio clock: its lead kept queued
+        p.acc = 0;
+        for (let n = 0; n < 4 && p.audio.buffered() < p.audio.lead; n++) if (!frame()) break;
+      } else for (; p.acc >= 1; p.acc--) if (!frame()) break;
     } catch (e) {
       this.stopPlay(`The emulated game stopped: ${e instanceof Error ? e.message : e}`);
       return;
@@ -171,7 +194,7 @@ export class PresentsPage {
       const ctx = this.canvas.getContext('2d')!, img = ctx.createImageData(W, H);
       new Uint32Array(img.data.buffer).set(p.run.ppu.frame);
       ctx.putImageData(img, 0, 0);
-      this.host.status(`Playing: frame ${p.run.frames} from power-on${p.run.shown ? `, ${p.run.shown} on the screen` : ''}${p.run.fading ? ', fading to black' : ''} · Esc stops`);
+      this.host.status(`Playing: frame ${p.run.frames} from power-on${p.run.shown ? `, ${p.run.shown} on the screen` : ''}${p.run.fading ? ', fading to black' : ''}${!p.run.hasSound || p.audio.failed ? (window.isSecureContext ? ' · No sound' : ' · No sound (needs https or localhost)') : ''} · Esc stops`);
     }
     // The play's last frame is the black one: it stays for a moment before the picture is back – put on the canvas
     // and replaced in the same tick it was never painted (#587).
