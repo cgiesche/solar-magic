@@ -10,7 +10,11 @@ import { snesColorToRGBA } from '../src/core/gfx.ts';
 import { gameScreens } from '../src/core/pregame.ts';
 import { presentsPicture, writePicture, removePicture, pictureTile, emptyPicture, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE,
   PICTURE_SLOTS, SLOT_BYTES, SLOT_TILES, pictureDataMask, type PresentsPicture } from '../src/core/presentspicture.ts';
-import { keptPictureFit, keptGameWrites, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, newPicture, changePicture, pictureOnlyChange } from '../src/core/presentsedit.ts';
+import { keptPictureFit, keptGameWrites, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, newPicture, changePicture, pictureOnlyChange,
+  importPicture, importFileNumbers, pictureFiles } from '../src/core/presentsedit.ts';
+import { reducePicture, reducedImage, reducedFiles } from '../src/core/picturereduce.ts';
+import { gfxBytes, hasGfx } from '../src/core/gfxfiles.ts';
+import { picturePatch } from '../src/core/presentspicture.ts';
 import { palFileBytes, palFileColours, gradient } from '../src/core/palfile.ts';
 import { editorImage } from './fixture.ts';
 
@@ -171,6 +175,51 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
   check(palFileColours(new Uint8Array(100)) === null, 'a file too short is none');
   const g = gradient(0x0000, 0x7fff, 3);
   check(g.length === 3 && g[1] === (16 | (16 << 5) | (16 << 10)) && g[0] < g[1] && g[1] < g[2], 'the colours between two');
+}
+
+{
+  // a picture from an image (picturereduce.ts): written to the clean game, the game shows the image
+  const rom = new Rom(base.slice()), emu = new LevelEmulator(rom), pr = presents(emu);
+  const rgba = new Uint8Array(256 * 224 * 4);
+  for (let y = 0; y < 224; y++) for (let x = 0; x < 256; x++) {
+    const i = (y * 256 + x) * 4;
+    rgba[i] = x; rgba[i + 1] = y; rgba[i + 2] = (x * 3 + y * 5) & 0xff; rgba[i + 3] = 255;
+  }
+  const reserved = keptGameWrites(emu).colours;
+  const r = reducePicture(rgba, { reserved }), image = reducedImage(r);
+  check(!r.exact && r.counts.files >= 2, `an image of ${r.counts.colours} colours reduced: ${r.counts.used} colours, ${r.counts.tiles} tiles in ${r.counts.files} files`);
+  const nums = importFileNumbers(emu, r.counts.files, false);
+  check(nums.every((n) => !hasGfx(rom, n)) && new Set(nums).size === nums.length, `its files take free ExGFX numbers: ${nums.map((n) => n.toString(16)).join(', ')}`);
+  const done = importPicture(emu, pr.state, r, { logo: false, over: false });
+  const pic = presentsPicture(rom)!;
+  check(!!picturePatch(rom) && same(done.files, nums) && same(pic.slots.slice(0, nums.length), nums) && pic.slots.slice(nums.length).every((n) => n === emptyPicture().slots[0]) && !pic.logo,
+    'written to the clean game: the patch installed, the files in the first slots, the others empty');
+  check(reducedFiles(r).every((f, k) => same(gfxBytes(rom, nums[k])!.data, f)), 'the graphics files are the image\'s tiles');
+  check(same(pic.palette, r.palette) && pic.time === 0x40 && pic.fadeIn === 0 && pic.fadeOut === 0, 'the palette is the image\'s; the time is the game\'s');
+  // (the editor's PPU shows the picture one line lower than a console, #570: the screen's line y is the image's y - 1)
+  const view = pictureView(emu, presents(emu).state);
+  let off = 0;
+  for (let y = view.origin.y; y < 224; y++) for (let x = 0; x < 256; x++) if (view.frame[y * 256 + x] !== snesColorToRGBA(image[(y - view.origin.y) * 256 + x])) off++;
+  check(view.shows && off === 0, `the game's screen is the reduced image, pixel for pixel (${off} pixels differ)`);
+  // another image over it: the timing is kept; the files written over, or new ones beside them
+  changePicture(emu, (p) => { p.fadeIn = 20; p.time = 300; p.fadeOut = 30; });
+  const rgba2 = new Uint8Array(256 * 224 * 4);
+  for (let i = 0; i < 256 * 224; i++) { const on = ((i % 256) >> 4) & 1; rgba2[i * 4] = on ? 255 : 0; rgba2[i * 4 + 1] = 64; rgba2[i * 4 + 2] = on ? 0 : 200; rgba2[i * 4 + 3] = 255; }
+  const r2 = reducePicture(rgba2, { reserved });
+  check(r2.exact && r2.counts.files === 1, 'an image of two colours fits, in one file');
+  check(same(pictureFiles(emu), nums), 'the picture\'s files');
+  const romN = new Rom(rom.data.slice()), emuN = new LevelEmulator(romN);
+  const beside = importPicture(emuN, presents(emuN).state, r2, { logo: true, over: false });
+  check(beside.files.length === 1 && !nums.includes(beside.files[0]) && nums.every((n, k) => same(gfxBytes(romN, n)!.data, reducedFiles(r)[k])), `replaced with new files: ${beside.files[0].toString(16)} – the files of the picture before stay as they were`);
+  const over = importPicture(emu, presents(emu).state, r2, { logo: true, over: true });
+  const pic2 = presentsPicture(rom)!;
+  check(over.files.length === 1 && over.files[0] === nums[0] && same(gfxBytes(rom, nums[0])!.data, reducedFiles(r2)[0]) && hasGfx(rom, nums[1]), 'replaced over its files: the first one written over, the others left');
+  check(pic2.fadeIn === 20 && pic2.time === 300 && pic2.fadeOut === 30 && pic2.logo && pic2.slots[0] === nums[0] && pic2.slots.slice(1).every((n) => n === emptyPicture().slots[0]), 'the picture replaced keeps its timing; the slots it does not need are empty');
+  const view2 = pictureView(emu, presents(emu).state), image2 = reducedImage(r2);
+  // (the logo is over it: the pixels of the two colours are the image's wherever the screen has one of them)
+  let off2 = 0, logo = 0;
+  for (let y = view2.origin.y; y < 224; y++) for (let x = 0; x < 256; x++) { const v = view2.frame[y * 256 + x]; if (v !== snesColorToRGBA(image2[(y - view2.origin.y) * 256 + x])) { off2++; if (v !== snesColorToRGBA(r2.palette[0]) && v !== snesColorToRGBA(r2.palette[1])) logo++; } }
+  check(off2 > 0 && off2 === logo && off2 < 64 * 64, `the game shows it with the logo over it (${off2} pixels are the logo's)`);
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }

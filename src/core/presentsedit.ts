@@ -2,16 +2,19 @@
 // without the DOM: what the emulated game says of the screen, kept while the ROM bytes it read are as they were
 // (whether a picture can be made, what the game writes itself); the picture as the game draws it, with a picture not
 // written yet in its place (a stroke being painted, a colour being dragged, a picture about to be imported); the
-// cells of the tilemap on the screen; the brush put on the tilemap and taken from it; a picture to begin with; and a
-// change of the picture written.
+// cells of the tilemap on the screen; the brush put on the tilemap and taken from it; a picture to begin with; a
+// change of the picture written; and a picture written from an image (picturereduce.ts).
 
 import type { LevelEmulator } from './levelemu.ts';
 import type { SnesState } from './snes.ts';
 import type { LeftOut } from './bootsnapshot.ts';
 import { PPU } from './ppu.ts';
 import { holds, type RomReads } from './romdeps.ts';
-import { emptyPicture, presentsPicture, writePicture, pictureFit, gameWrites, putPicture, bg1Chars, showsBg1, pictureDataMask,
-  PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE, PICTURE_CHARS, MAX_TIME, type PresentsPicture, type PictureFit } from './presentspicture.ts';
+import { emptyPicture, presentsPicture, writePicture, pictureFit, gameWrites, putPicture, bg1Chars, showsBg1, pictureDataMask, fitsPictureSlot, pictureTile,
+  PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE, PICTURE_CHARS, PICTURE_SLOTS, SLOT_TILES, MAX_TIME, type PresentsPicture, type PictureFit } from './presentspicture.ts';
+import { reducedFiles, WORD, type Reduced } from './picturereduce.ts';
+import { GFX_NONE, freeGfx } from './patches.ts';
+import { importGfxFile } from './gfxfiles.ts';
 
 const W = 256, H = 224;
 
@@ -155,4 +158,46 @@ export function changePicture(emu: LevelEmulator, change: (pic: PresentsPicture)
   change(pic);
   writePicture(emu, pic);
   return pic;
+}
+
+// ---- a picture from an image ----
+// The graphics files of the ROM's picture that an import may write over (`over`): its slots' files, each once, in the
+// slots' order. (Whether anything else shows them – a level, the overworld – is not known here: the page asks.)
+export function pictureFiles(emu: LevelEmulator): number[] {
+  const pic = presentsPicture(emu.rom);
+  return pic ? [...new Set(pic.slots.filter((n) => n !== GFX_NONE && fitsPictureSlot(emu.rom, n)))] : [];
+}
+
+// The file numbers the `count` graphics files of an image take: with `over`, the picture's present files first
+// (pictureFiles: they are written over); then free ExGFX numbers. Throws where there are not enough of them.
+export function importFileNumbers(emu: LevelEmulator, count: number, over: boolean): number[] {
+  const nums = over ? pictureFiles(emu).slice(0, count) : [], taken = new Set(nums);
+  while (nums.length < count) {
+    const n = freeGfx(emu.rom, taken);
+    if (n < 0) throw new Error('No ExGFX number is free for the picture\'s graphics files');
+    nums.push(n);
+    taken.add(n);
+  }
+  return nums;
+}
+
+// A reduced image (picturereduce.ts) written as the picture, for one ROM edit: its tiles as graphics files
+// (importFileNumbers) in the first slots – the others without a file –, its palette and its tilemap. A picture there
+// is replaced and keeps its timing; without one the picture is made as newPicture makes it (`state`: the machine
+// showing the screen), which installs the patch. Graphics files of the picture replaced are not removed. Throws what
+// writePicture throws.
+export function importPicture(emu: LevelEmulator, state: SnesState, r: Reduced, opts: { logo: boolean; over: boolean }): { pic: PresentsPicture; files: number[] } {
+  const rom = emu.rom, data = reducedFiles(r);
+  if (data.length > PICTURE_SLOTS) throw new Error(`The image needs ${data.length} graphics files: the picture has ${PICTURE_SLOTS} slots`);
+  const pic = presentsPicture(rom) ?? newPicture(emu, state), files = importFileNumbers(emu, data.length, opts.over);
+  files.forEach((n, k) => importGfxFile(rom, n, data[k]));
+  pic.slots = Array.from({ length: PICTURE_SLOTS }, (_, k) => files[k] ?? GFX_NONE);
+  pic.palette.set(r.palette);
+  for (let i = 0; i < pic.tilemap.length; i++) {
+    const e = r.tilemap[i], t = e & WORD.tile;
+    pic.tilemap[i] = pictureTile(Math.floor(t / SLOT_TILES), t % SLOT_TILES) | (e & ~WORD.tile);
+  }
+  pic.logo = opts.logo;
+  writePicture(emu, pic);
+  return { pic, files };
 }

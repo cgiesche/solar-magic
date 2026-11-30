@@ -1,0 +1,353 @@
+// An image reduced to what a BG of the SNES shows in mode 1 (Nintendo Presents' picture, CONTEXT.md): a screen of
+// 256×224 pixels as 32×28 tiles of 8×8, 4bpp – the colours of 15 bits, in 8 palettes of 15 colours and a transparent
+// one, every tile using one palette – with the same tiles stored once, flipped ones too. No ROM, no DOM: RGBA pixels
+// in, palettes, tiles and tilemap words out, with the counts of what was changed.
+//
+// What is decided here:
+// - A colour is rounded to 15 bits as the editor does everywhere (the low 3 bits of a channel dropped: gfx.ts).
+// - A pixel that is transparent (alpha below a half) is the back area colour: colour 0, which every palette shows
+//   through its transparent colour. Every other pixel is its colour; a half-transparent pixel is not blended.
+// - The back area colour is, unless given, the image's most frequent colour. Its pixels are transparent in their
+//   tiles, so they cost no palette entry: a tile may have 15 colours beside it.
+// - `reserved`: colours of the 128 the picture must not use (the game writes its flashing yellow into one, every
+//   frame). Their palettes have a colour less; they stay 0 here.
+// - An image that fits is taken as it is, pixel for pixel. Whether it fits is tried by packing the tiles' colour sets
+//   into the palettes, largest first, each into the palette it adds the fewest colours to. (Packing sets is a hard
+//   problem: an image made to fit only one way may not be found to fit, and is reduced like one that does not.)
+// - An image that does not fit: the tiles are grouped into as many palettes as there are – the group with the largest
+//   error split in two, until there are 8 (as Linde, Buzo and Gray's vector quantiser grows its codebook), then each
+//   tile to the palette that shows it best and each palette made anew from its tiles (Lloyd's iteration, k-means) –
+//   and a palette is its tiles' colours cut to 15 by median cut (Heckbert), the result's colours moved to the mean of
+//   the colours they stand for (k-means again). A palette whose tiles have no more colours than it holds keeps them
+//   as they are: the image's parts that fit stay as they were. Nothing is dithered.
+// - Everything is in the order of the image and of the numbers: the same image gives the same result.
+//
+// docs/credits.md names the algorithms' authors.
+
+export const REDUCE_W = 256, REDUCE_H = 224; // the screen
+export const REDUCE_COLS = 32, REDUCE_ROWS = 28; // in tiles
+const CELLS = REDUCE_COLS * REDUCE_ROWS;
+const PALETTES = 8, PALETTE_SIZE = 16, COLOURS = PALETTES * PALETTE_SIZE;
+export const FILE_TILES = 128, FILE_BYTES = 0x1000; // a graphics file: 128 tiles, 4bpp
+// a tilemap word's bits, as the PPU has them (the tile here: its number among the result's tiles, from 0)
+export const WORD = { tile: 0x03ff, paletteShift: 10, flipX: 0x4000, flipY: 0x8000 } as const;
+
+export interface ReduceOptions {
+  reserved?: number[]; // colours (0–127) not to be used
+  back?: number | null; // the back area colour (15 bit); null or none: the image's most frequent colour
+}
+export interface Reduced {
+  palette: Uint16Array; // 128 colours (15 bit); colour 0 is the back area colour
+  tiles: Uint8Array; // the tiles stored: 64 colour numbers (0–15) each, row by row
+  tilemap: Uint16Array; // 32×28 words, row by row (WORD)
+  exact: boolean; // the image fits: no pixel is another colour than its own, rounded to 15 bits
+  counts: {
+    fileColours: number; // the image's colours as the file has them (24 bit), transparent pixels aside
+    colours: number; // the image's colours rounded to 15 bits, the back area colour among them
+    used: number; // the colours the result shows
+    coloursChanged: number; // of `colours`, those with a pixel that shows another colour now
+    pixelsChanged: number;
+    tilesChanged: number; // the screen's tiles (of 896) with such a pixel
+    transparent: number; // the image's transparent pixels (they show the back area colour)
+    palettes: number; // the palettes with a colour
+    tiles: number; // the tiles stored
+    files: number; // the graphics files they take
+  };
+}
+
+// ---- colours ----
+const ch = (c: number): [number, number, number] => [c & 31, (c >> 5) & 31, (c >> 10) & 31];
+// how far two colours are apart (the channels weighed as the eye does, roughly)
+function dist(a: number, b: number): number {
+  const dr = (a & 31) - (b & 31), dg = ((a >> 5) & 31) - ((b >> 5) & 31), db = ((a >> 10) & 31) - ((b >> 10) & 31);
+  return 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+}
+// the colour of `pal` nearest to c (the first of several as near)
+function nearest(c: number, pal: number[]): number {
+  let best = pal[0], bd = Infinity;
+  for (const p of pal) { const d = dist(c, p); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+
+type Hist = [colour: number, count: number][]; // by colour, ascending
+
+// Median cut (Heckbert): the colours cut to at most n. The box of colours with the greatest spread, weighed by its
+// pixels, is cut in two at the median of its pixels along its longest side, until there are n boxes; a box's colour is
+// the mean of its pixels'. Then the colours are moved a few times to the mean of the colours nearest to them (k-means),
+// `fixed` (the back area colour, which every tile has besides) taking the colours near it. No more than n colours in:
+// those colours out.
+function cutColours(hist: Hist, n: number, fixed: number): number[] {
+  if (hist.length <= n) return hist.map(([c]) => c);
+  if (n <= 0) return [];
+  const boxes: Hist[] = [hist.slice()];
+  const spread = (box: Hist): { axis: number; score: number } => {
+    let axis = 0, range = -1, count = 0;
+    for (const [, k] of box) count += k;
+    for (let a = 0; a < 3; a++) {
+      let lo = 31, hi = 0;
+      for (const [c] of box) { const v = (c >> (a * 5)) & 31; if (v < lo) lo = v; if (v > hi) hi = v; }
+      // (green before red before blue where the sides are as long: the eye's order)
+      const r = (hi - lo) * [3, 4, 2][a];
+      if (r > range) { range = r; axis = a; }
+    }
+    return { axis, score: box.length > 1 ? range * range * count : -1 };
+  };
+  while (boxes.length < n) {
+    let pick = -1, best = { axis: 0, score: 0 };
+    boxes.forEach((b, i) => { const s = spread(b); if (s.score > best.score) { best = s; pick = i; } });
+    if (pick < 0) break;
+    const sh = best.axis * 5, box = boxes[pick].slice().sort((x, y) => ((x[0] >> sh) & 31) - ((y[0] >> sh) & 31) || x[0] - y[0]);
+    let total = 0, run = 0, cut = 1;
+    for (const [, k] of box) total += k;
+    for (let i = 0; i < box.length - 1; i++) { run += box[i][1]; cut = i + 1; if (run * 2 >= total) break; }
+    boxes[pick] = box.slice(0, cut);
+    boxes.push(box.slice(cut));
+  }
+  const mean = (box: Hist): number => {
+    let r = 0, g = 0, b = 0, k = 0;
+    for (const [c, n2] of box) { const [cr, cg, cb] = ch(c); r += cr * n2; g += cg * n2; b += cb * n2; k += n2; }
+    return Math.round(r / k) | (Math.round(g / k) << 5) | (Math.round(b / k) << 10);
+  };
+  let out = boxes.map(mean);
+  for (let round = 0; round < 4; round++) {
+    const all = [fixed, ...out], groups: Hist[] = all.map(() => []);
+    for (const e of hist) {
+      let best = 0, bd = Infinity;
+      all.forEach((p, i) => { const d = dist(e[0], p); if (d < bd) { bd = d; best = i; } });
+      groups[best].push(e);
+    }
+    const next = out.map((c, i) => (groups[i + 1].length ? mean(groups[i + 1]) : c));
+    if (next.every((c, i) => c === out[i])) break;
+    out = next;
+  }
+  return [...new Set(out)].filter((c) => c !== fixed);
+}
+
+// ---- the image that fits: the tiles' colour sets packed into the palettes ----
+// null: not packed (a tile has more colours than a palette, or the palettes are not enough the way it was tried)
+function pack(sets: number[][], caps: number[]): { palettes: number[][]; of: Map<string, number> } | null {
+  const key = (s: number[]) => s.join(',');
+  const unique = [...new Map(sets.map((s) => [key(s), s])).values()];
+  const most = Math.max(...caps);
+  if (unique.some((s) => s.length > most)) return null;
+  // (a set that is part of another goes where that one goes)
+  const bySize = unique.slice().sort((a, b) => b.length - a.length || (key(a) < key(b) ? -1 : 1));
+  const whole: number[][] = [];
+  for (const s of bySize) if (!whole.some((w) => s.every((c) => w.includes(c)))) whole.push(s);
+  // the palettes in the order they are begun: the largest first
+  const order = caps.map((_, i) => i).sort((a, b) => caps[b] - caps[a] || a - b);
+  const bins: Set<number>[] = caps.map(() => new Set<number>());
+  let begun = 0;
+  for (const s of whole) {
+    let best = -1, add = Infinity;
+    for (let j = 0; j < begun; j++) {
+      const p = order[j], grow = s.reduce((n, c) => n + (bins[p].has(c) ? 0 : 1), 0);
+      if (bins[p].size + grow <= caps[p] && grow < add) { add = grow; best = p; }
+    }
+    if (best < 0) {
+      // (the palettes are begun largest first: none after this one is larger)
+      if (begun >= order.length || caps[order[begun]] < s.length) return null;
+      best = order[begun++];
+    }
+    for (const c of s) bins[best].add(c);
+  }
+  const palettes = bins.map((b) => [...b]), of = new Map<string, number>();
+  for (const s of unique) of.set(key(s), palettes.findIndex((p) => s.every((c) => p.includes(c))));
+  return { palettes, of };
+}
+
+// ---- the image that does not fit: the tiles grouped into the palettes ----
+function group(hists: Hist[], caps: number[], back: number): { palettes: number[][]; of: number[] } {
+  const n = hists.length, of = new Array<number>(n).fill(0), palettes: number[][] = caps.map(() => []);
+  // the palette of group g: its tiles' colours, cut to what it holds
+  const make = (g: number): void => {
+    const sum = new Map<number, number>();
+    hists.forEach((hist, t) => { if (of[t] === g) for (const [c, k] of hist) sum.set(c, (sum.get(c) ?? 0) + k); });
+    palettes[g] = cutColours([...sum].sort((a, b) => a[0] - b[0]), caps[g], back);
+  };
+  // what tile t loses shown in palette g
+  const error = (t: number, g: number): number => {
+    const pal = [back, ...palettes[g]];
+    let e = 0;
+    for (const [c, k] of hists[t]) e += k * dist(c, nearest(c, pal));
+    return e;
+  };
+  // every tile to the palette that shows it best (the one it is in where another is no better), the palettes made anew
+  const settle = (groups: number, rounds: number): void => {
+    for (let r = 0; r < rounds; r++) {
+      let moved = false;
+      for (let t = 0; t < n; t++) {
+        let best = of[t], be = error(t, best);
+        for (let g = 0; g < groups && be > 0; g++) { if (g === of[t]) continue; const e = error(t, g); if (e < be) { be = e; best = g; } }
+        if (best !== of[t]) { of[t] = best; moved = true; }
+      }
+      if (!moved) break;
+      for (let g = 0; g < groups; g++) make(g);
+    }
+  };
+  make(0);
+  for (let groups = 1; groups < caps.length; groups++) {
+    // the group that loses most, of those with two tiles that lose
+    const errs = hists.map((_, t) => error(t, of[t]));
+    let pick = -1, worst = 0;
+    for (let g = 0; g < groups; g++) {
+      let sum = 0, losing = 0;
+      for (let t = 0; t < n; t++) if (of[t] === g && errs[t] > 0) { sum += errs[t]; losing++; }
+      const members = of.filter((x) => x === g).length;
+      if (members > 1 && losing > 0 && sum > worst) { worst = sum; pick = g; }
+    }
+    if (pick < 0) break;
+    // its tiles that lose more than the group's mean begin the new one (at least one tile, and one stays)
+    const members = of.flatMap((g, t) => (g === pick ? [t] : [])).sort((a, b) => errs[b] - errs[a] || a - b);
+    const meanErr = worst / members.length;
+    let move = members.filter((t) => errs[t] > meanErr).length;
+    move = Math.max(1, Math.min(members.length - 1, move));
+    for (let i = 0; i < move; i++) of[members[i]] = groups;
+    make(pick);
+    make(groups);
+    settle(groups + 1, 2);
+  }
+  settle(caps.length, 8);
+  return { palettes, of };
+}
+
+// ---- the reduction ----
+const lum = (c: number): number => { const [r, g, b] = ch(c); return 3 * r + 6 * g + b; };
+
+// The image – `rgba`: 256×224 pixels of 4 bytes, red, green, blue, alpha – reduced. Throws for another size.
+export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: ReduceOptions = {}): Reduced {
+  const N = REDUCE_W * REDUCE_H;
+  if (rgba.length !== N * 4) throw new Error(`An image of ${REDUCE_W}×${REDUCE_H} pixels is expected`);
+  const reserved = new Set((opts.reserved ?? []).filter((i) => i >= 0 && i < COLOURS));
+  // the palettes' places for colours (not a palette's colour 0, not a reserved one)
+  const places = Array.from({ length: PALETTES }, (_, p) => Array.from({ length: PALETTE_SIZE - 1 }, (_, i) => p * PALETTE_SIZE + i + 1).filter((i) => !reserved.has(i)));
+  const caps = places.map((p) => p.length);
+
+  // the pixels' colours, -1 a transparent one
+  const src = new Int32Array(N), freq = new Map<number, number>(), file = new Set<number>();
+  let transparent = 0;
+  for (let i = 0; i < N; i++) {
+    const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
+    if (rgba[i * 4 + 3] < 128) { src[i] = -1; transparent++; continue; }
+    const c = (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10);
+    src[i] = c;
+    file.add((r << 16) | (g << 8) | b);
+    freq.set(c, (freq.get(c) ?? 0) + 1);
+  }
+  let back = opts.back ?? -1;
+  if (back < 0) {
+    back = 0;
+    let most = 0;
+    for (const [c, k] of freq) if (k > most || (k === most && c < back)) { most = k; back = c; }
+  }
+  back &= 0x7fff;
+  if (transparent) { for (let i = 0; i < N; i++) if (src[i] < 0) src[i] = back; freq.set(back, (freq.get(back) ?? 0) + transparent); }
+
+  // each tile's colours beside the back area colour
+  const hists: Hist[] = [];
+  for (let t = 0; t < CELLS; t++) {
+    const m = new Map<number, number>(), x0 = (t % REDUCE_COLS) * 8, y0 = Math.floor(t / REDUCE_COLS) * 8;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const c = src[(y0 + y) * REDUCE_W + x0 + x]; if (c !== back) m.set(c, (m.get(c) ?? 0) + 1); }
+    hists.push([...m].sort((a, b) => a[0] - b[0]));
+  }
+  const sets = hists.map((hist) => hist.map(([c]) => c));
+  const packed = pack(sets, caps);
+  let palettes: number[][], of: number[];
+  if (packed) { palettes = packed.palettes; of = sets.map((s) => packed.of.get(s.join(','))!); } else ({ palettes, of } = group(hists, caps, back));
+  // (a tile of the back area colour alone: the first palette's)
+  hists.forEach((hist, t) => { if (!hist.length) of[t] = 0; });
+
+  // the palette: each palette's colours from dark to light in its places
+  const palette = new Uint16Array(COLOURS), index: Map<number, number>[] = [];
+  palette[0] = back;
+  palettes.forEach((pal, p) => {
+    const m = new Map<number, number>();
+    pal.slice().sort((a, b) => lum(a) - lum(b) || a - b).forEach((c, i) => { palette[places[p][i]] = c; m.set(c, places[p][i] & 15); });
+    index.push(m);
+  });
+
+  // the tiles and the tilemap; what changed
+  const stored: number[] = [], seen = new Map<string, number>(), tilemap = new Uint16Array(CELLS);
+  const changedColours = new Set<number>(), shown = new Set<number>();
+  let pixelsChanged = 0, tilesChanged = 0;
+  const pix = new Uint8Array(64), flipped = new Uint8Array(64);
+  for (let t = 0; t < CELLS; t++) {
+    const p = of[t], pal = [back, ...palettes[p]], x0 = (t % REDUCE_COLS) * 8, y0 = Math.floor(t / REDUCE_COLS) * 8, to = new Map<number, number>();
+    let changed = false;
+    for (let i = 0; i < 64; i++) {
+      const c = src[(y0 + (i >> 3)) * REDUCE_W + x0 + (i & 7)];
+      let n = to.get(c);
+      if (n === undefined) { n = c === back ? back : index[p].has(c) ? c : nearest(c, pal); to.set(c, n); }
+      if (n !== c) { changed = true; pixelsChanged++; changedColours.add(c); }
+      shown.add(n);
+      pix[i] = n === back ? 0 : index[p].get(n)!;
+    }
+    if (changed) tilesChanged++;
+    const key = String.fromCharCode(...pix);
+    let entry = seen.get(key);
+    if (entry === undefined) {
+      const num = stored.length / 64;
+      for (let i = 0; i < 64; i++) stored.push(pix[i]);
+      // (the tile as it shows with each flip: an entry with that flip shows this tile. The unflipped one first – a
+      // tile that is its own mirror image is not flipped.)
+      for (const f of [0, WORD.flipX, WORD.flipY, WORD.flipX | WORD.flipY]) {
+        for (let i = 0; i < 64; i++) flipped[i] = pix[((f & WORD.flipY ? 7 - (i >> 3) : i >> 3) << 3) | (f & WORD.flipX ? 7 - (i & 7) : i & 7)];
+        const k = String.fromCharCode(...flipped);
+        if (!seen.has(k)) seen.set(k, num | f);
+      }
+      entry = num;
+    }
+    tilemap[t] = entry | (p << WORD.paletteShift);
+  }
+  const tiles = stored.length / 64;
+  return {
+    palette, tiles: Uint8Array.from(stored), tilemap, exact: pixelsChanged === 0,
+    counts: { fileColours: file.size, colours: freq.size, used: shown.size, coloursChanged: changedColours.size, pixelsChanged, tilesChanged, transparent,
+      palettes: palettes.filter((p) => p.length).length, tiles, files: Math.ceil(tiles / FILE_TILES) },
+  };
+}
+
+// The result's tiles as graphics files: 4bpp, 128 tiles each (the last one's rest empty) – tile n of the tilemap is
+// tile n % 128 of file ⌊n / 128⌋.
+export function reducedFiles(r: Pick<Reduced, 'tiles'>): Uint8Array[] {
+  const count = r.tiles.length / 64, out: Uint8Array[] = [];
+  for (let f = 0; f * FILE_TILES < count; f++) {
+    const data = new Uint8Array(FILE_BYTES);
+    for (let t = f * FILE_TILES; t < Math.min(count, (f + 1) * FILE_TILES); t++) {
+      const off = (t - f * FILE_TILES) * 32;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const v = r.tiles[t * 64 + y * 8 + x], bit = 0x80 >> x;
+        if (v & 1) data[off + y * 2] |= bit;
+        if (v & 2) data[off + y * 2 + 1] |= bit;
+        if (v & 4) data[off + 16 + y * 2] |= bit;
+        if (v & 8) data[off + 16 + y * 2 + 1] |= bit;
+      }
+    }
+    out.push(data);
+  }
+  return out;
+}
+
+// The screen the result shows: 256×224 colours (15 bit), from its tiles, tilemap and palette.
+export function reducedImage(r: Pick<Reduced, 'tiles' | 'tilemap' | 'palette'>): Uint16Array {
+  const out = new Uint16Array(REDUCE_W * REDUCE_H);
+  for (let t = 0; t < CELLS; t++) {
+    const e = r.tilemap[t], tile = (e & WORD.tile) * 64, pal = ((e >> WORD.paletteShift) & 7) * PALETTE_SIZE, x0 = (t % REDUCE_COLS) * 8, y0 = Math.floor(t / REDUCE_COLS) * 8;
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const v = r.tiles[tile + ((e & WORD.flipY ? 7 - y : y) << 3) + (e & WORD.flipX ? 7 - x : x)];
+      out[(y0 + y) * REDUCE_W + x0 + x] = r.palette[v ? pal + v : 0];
+    }
+  }
+  return out;
+}
+
+// An image of w×h pixels on the screen: one of the screen's size as it is, a smaller one in the middle (on the tiles'
+// grid – its left and top a multiple of 8 from the screen's, so that its own tiles stay tiles) with transparent pixels
+// around it, which show the back area colour. Throws for a larger one: nothing is scaled or cut here.
+export function placeImage(rgba: Uint8Array | Uint8ClampedArray, w: number, h: number): { rgba: Uint8Array; x: number; y: number } {
+  if (!(w > 0 && h > 0) || rgba.length !== w * h * 4) throw new Error('No image');
+  if (w > REDUCE_W || h > REDUCE_H) throw new Error(`The image is ${w}×${h} pixels: larger than the screen (${REDUCE_W}×${REDUCE_H}). It is not scaled or cut here – make it ${REDUCE_W}×${REDUCE_H} or smaller.`);
+  const x = ((REDUCE_W - w) >> 4) << 3, y = ((REDUCE_H - h) >> 4) << 3, out = new Uint8Array(REDUCE_W * REDUCE_H * 4);
+  for (let row = 0; row < h; row++) out.set(rgba.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * REDUCE_W + x) * 4);
+  return { rgba: out, x, y };
+}

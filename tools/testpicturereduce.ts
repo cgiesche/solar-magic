@@ -1,0 +1,186 @@
+// An image reduced to a screen of tiles, palettes and a tilemap (picturereduce.ts): an image that fits comes back
+// pixel for pixel; one with too many colours comes back within the limits; the same tiles are stored once, flipped
+// ones too; a reserved colour is not used; transparent pixels show the back area colour; an image smaller than the
+// screen is put in its middle, a larger one refused; the same image gives the same result.
+import { reducePicture, reducedFiles, reducedImage, placeImage, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS as COLS, REDUCE_ROWS as ROWS, FILE_BYTES, FILE_TILES, WORD, type Reduced } from '../src/core/picturereduce.ts';
+import { decodeTile, rgbToSnes } from '../src/core/gfx.ts';
+
+let bad = 0;
+const check = (ok: boolean, what: string) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) bad++; };
+const same = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((x, i) => x === b[i]);
+const CELLS = COLS * ROWS, RESERVED = [0x64];
+
+// an image from a colour (15 bit; -1: transparent) per pixel; `low`: bits below the 15 (the rounding drops them)
+function image(of: (x: number, y: number) => number, low = 0): Uint8Array {
+  const out = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const c = of(x, y), i = (y * W + x) * 4;
+    if (c < 0) continue;
+    out[i] = ((c & 31) << 3) | low; out[i + 1] = (((c >> 5) & 31) << 3) | low; out[i + 2] = (((c >> 10) & 31) << 3) | low; out[i + 3] = 255;
+  }
+  return out;
+}
+// the image's colours rounded to 15 bits, transparent pixels as `back`
+const rounded = (rgba: Uint8Array, back: number) => Uint16Array.from({ length: W * H }, (_, i) => (rgba[i * 4 + 3] < 128 ? back : rgbToSnes(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2])));
+const differing = (a: ArrayLike<number>, b: ArrayLike<number>) => Array.from(a).reduce((n: number, x, i) => n + (x !== b[i] ? 1 : 0), 0);
+// a number from a seed (the same every run)
+const rnd = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 8;
+
+// what every result keeps to: the palettes' transparent colours and the reserved ones unused, the tilemap's tiles
+// stored, every stored tile used and another than every other with every flip, the files the tiles; and the screen it
+// shows, drawn here from the files as a PPU would
+function within(r: Reduced, what: string): Uint16Array {
+  const tiles = r.tiles.length / 64, files = reducedFiles(r);
+  check(r.palette.length === 128 && r.tilemap.length === CELLS && tiles >= 1 && tiles <= CELLS && r.counts.tiles === tiles, `${what}: ${tiles} tiles of at most ${CELLS}`);
+  check(files.length === Math.ceil(tiles / FILE_TILES) && files.length <= 7 && files.every((f) => f.length === FILE_BYTES) && r.counts.files === files.length, `${what}: ${files.length} graphics files of 128 tiles, at most 7`);
+  const used = new Set<number>(), usedTiles = new Set<number>(), out = new Uint16Array(W * H), pix = new Uint8Array(64);
+  for (let t = 0; t < CELLS; t++) {
+    const e = r.tilemap[t], n = e & WORD.tile, pal = (e >> WORD.paletteShift) & 7;
+    usedTiles.add(n);
+    decodeTile(files[Math.floor(n / FILE_TILES)], (n % FILE_TILES) * 32, 4, pix);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const v = pix[(e & WORD.flipY ? 7 - y : y) * 8 + (e & WORD.flipX ? 7 - x : x)];
+      if (v) used.add(pal * 16 + v);
+      out[((Math.floor(t / COLS)) * 8 + y) * W + (t % COLS) * 8 + x] = r.palette[v ? pal * 16 + v : 0];
+    }
+  }
+  check([...usedTiles].every((n) => n < tiles) && usedTiles.size === tiles && r.tilemap.every((e) => !(e & 0x2000)), `${what}: the tilemap's tiles are the stored ones, each used`);
+  check(RESERVED.every((c) => !used.has(c) && r.palette[c] === 0), `${what}: the reserved colour $64 is not used`);
+  check(same(out, reducedImage(r)), `${what}: the screen from the files is the screen from the tiles`);
+  const keys = new Set<string>();
+  let twice = 0;
+  for (let n = 0; n < tiles; n++) {
+    const t = r.tiles.subarray(n * 64, n * 64 + 64), mine = new Set<string>();
+    for (const f of [0, 1, 2, 3]) mine.add(Array.from({ length: 64 }, (_, i) => t[((f & 2 ? 7 - (i >> 3) : i >> 3) << 3) | (f & 1 ? 7 - (i & 7) : i & 7)]).join(','));
+    for (const k of mine) { if (keys.has(k)) twice++; keys.add(k); }
+  }
+  check(twice === 0, `${what}: no tile is stored twice, flipped or not (${twice})`);
+  check(r.counts.used === new Set(out).size && r.counts.used <= 1 + 8 * 15 - RESERVED.length, `${what}: ${r.counts.used} colours shown`);
+  return out;
+}
+
+{
+  // an image that fits: 8 palettes of 15 colours (the one with the reserved colour: 14), every tile of one palette,
+  // with all its colours and the back area colour; every tile another
+  const colour = (p: number, i: number) => ((p * 4 + 1) | ((i * 2 + 1) << 5) | (((p * 7 + i * 3) & 31) << 10)), BACK = 0x7fff;
+  const next = rnd(7);
+  const picks = Array.from({ length: CELLS * 64 }, () => next());
+  const sizes = [15, 15, 14, 15, 15, 15, 15, 15];
+  const rgba = image((x, y) => {
+    const t = (y >> 3) * COLS + (x >> 3), p = t % 8, i = (y & 7) * 8 + (x & 7);
+    if (i < sizes[p]) return colour(p, i); // (each tile has every colour of its palette)
+    const k = picks[t * 64 + i] % (sizes[p] + 4);
+    return k >= sizes[p] ? BACK : colour(p, k);
+  }, 5);
+  const src = rounded(rgba, BACK), r = reducePicture(rgba, { reserved: RESERVED });
+  const out = within(r, 'an image that fits');
+  check(r.exact && differing(out, src) === 0, `an image that fits comes back pixel for pixel (${differing(out, src)} pixels differ)`);
+  check(r.palette[0] === BACK, 'the back area colour is its most frequent colour');
+  check(r.counts.colours === 120 && r.counts.fileColours === 120 && r.counts.used === 120 && r.counts.palettes === 8 && r.counts.coloursChanged === 0 && r.counts.pixelsChanged === 0 && r.counts.tilesChanged === 0,
+    `its counts: ${r.counts.colours} colours, ${r.counts.palettes} palettes, nothing changed`);
+  check(r.counts.tiles === CELLS && r.counts.files === 7, `every tile another: ${r.counts.tiles} tiles in ${r.counts.files} files`);
+  const again = reducePicture(rgba, { reserved: RESERVED });
+  check(same(again.palette, r.palette) && same(again.tiles, r.tiles) && same(again.tilemap, r.tilemap), 'the same image gives the same result');
+  // without a reserved colour the 14 need not be: a palette of 15 more
+  const rgba15 = image((x, y) => { const t = (y >> 3) * COLS + (x >> 3), p = t % 8, i = (y & 7) * 8 + (x & 7); return i < 15 ? colour(p, i) : BACK; });
+  const r15 = reducePicture(rgba15), r15r = reducePicture(rgba15, { reserved: RESERVED });
+  check(r15.exact && r15.counts.used === 121, 'nothing reserved: 8 palettes of 15 colours fit');
+  check(!r15r.exact && r15r.counts.used <= 120 && r15r.counts.pixelsChanged > 0 && r15r.counts.pixelsChanged <= CELLS / 8 * 4, `with the reserved colour one palette holds 14: ${r15r.counts.pixelsChanged} pixels of ${r15r.counts.tilesChanged} tiles changed`);
+  within(r15r, '8 palettes of 15 with a colour reserved');
+  // a back area colour given
+  const rb = reducePicture(rgba, { reserved: RESERVED, back: 0x0000 });
+  check(rb.palette[0] === 0 && !rb.exact, 'a back area colour given is colour 0 (the image\'s own then needs a palette entry: it no longer fits)');
+}
+
+{
+  // the same tiles once, flipped ones too
+  const shape = (x: number, y: number) => (x + y * 2 < 9 ? 0x001f : x > 5 ? 0x03e0 : 0x7c00); // (no mirror image of itself)
+  const rgba = image((x, y) => {
+    const cx = x >> 3, cy = y >> 3, fx = cx & 1, fy = cy & 1;
+    if (cy >= 20) return 0x0000; // empty tiles
+    if (cy >= 16) return 0x7fff; // tiles of one colour: their own mirror images
+    return shape(fx ? 7 - (x & 7) : x & 7, fy ? 7 - (y & 7) : y & 7);
+  });
+  const r = reducePicture(rgba, { reserved: RESERVED }), out = within(r, 'flipped tiles');
+  check(r.exact && differing(out, rounded(rgba, 0)) === 0, 'an image of one tile with every flip comes back pixel for pixel');
+  check(r.counts.tiles === 3, `it stores the tile once, with the one of one colour and the empty one: ${r.counts.tiles} tiles`);
+  const flips = new Set(Array.from(r.tilemap.subarray(0, 16 * COLS), (e) => e & (WORD.flipX | WORD.flipY)));
+  check(flips.size === 4 && new Set(Array.from(r.tilemap.subarray(0, 16 * COLS), (e) => e & WORD.tile)).size === 1, 'the tilemap has it with the four flips');
+  check(r.tilemap.subarray(16 * COLS).every((e) => !(e & (WORD.flipX | WORD.flipY))), 'a tile that is its own mirror image is not flipped');
+  // the same shape in other colours of another palette: the same tile
+  const rgba2 = image((x, y) => {
+    const many = (y >> 3) >= 14, c = shape(x & 7, y & 7);
+    if (!many) return c;
+    return c === 0x001f ? 0x0010 : c === 0x03e0 ? 0x0200 : 0x4000;
+  });
+  const r2 = reducePicture(rgba2, { reserved: RESERVED });
+  check(r2.exact && r2.counts.used === 6, 'two halves in other colours');
+  console.log(`     (${r2.counts.tiles} tiles, ${r2.counts.palettes} palettes for them)`);
+}
+
+{
+  // an image with too many colours: within the limits, and near the image
+  const rgba = image((x, y) => {
+    const r = Math.round(x / 255 * 31), g = Math.round(y / 223 * 31), b = Math.round((Math.sin(x / 23) * Math.cos(y / 17) + 1) * 15.5);
+    return r | (g << 5) | (b << 10);
+  }, 3);
+  const src = rounded(rgba, 0), t0 = performance.now(), r = reducePicture(rgba, { reserved: RESERVED }), ms = performance.now() - t0;
+  const out = within(r, 'an image of too many colours');
+  check(r.counts.colours > 2000 && !r.exact && r.counts.used <= 120, `${r.counts.colours} colours come back as ${r.counts.used}`);
+  check(r.counts.pixelsChanged === differing(out, src) && r.counts.pixelsChanged > 0 && r.counts.tilesChanged > 0 && r.counts.tilesChanged <= CELLS && r.counts.coloursChanged > 0 && r.counts.coloursChanged <= r.counts.colours,
+    `it says what changed: ${r.counts.pixelsChanged} pixels, ${r.counts.tilesChanged} tiles, ${r.counts.coloursChanged} colours`);
+  let err = 0, worst = 0;
+  for (let i = 0; i < src.length; i++) for (const sh of [0, 5, 10]) { const d = Math.abs(((src[i] >> sh) & 31) - ((out[i] >> sh) & 31)); err += d; if (d > worst) worst = d; }
+  const mean = err / (src.length * 3);
+  check(mean < 1.5 && worst <= 12, `near the image: a channel is ${mean.toFixed(2)} of 31 off in the mean, ${worst} at most`);
+  check(r.counts.palettes === 8, 'it uses the 8 palettes');
+  check(ms < 5000, `in ${Math.round(ms)} ms`);
+  const again = reducePicture(rgba, { reserved: RESERVED });
+  check(same(again.palette, r.palette) && same(again.tiles, r.tiles) && same(again.tilemap, r.tilemap), 'the same image gives the same result');
+
+  // an image that fits but for a part: the rest stays as it is
+  const part = image((x, y) => {
+    if (x >= 64 && x < 128 && y >= 64 && y < 128) return (x & 31) | ((y & 31) << 5) | (((x + y) & 31) << 10);
+    return [0x0000, 0x001f, 0x03e0, 0x7c00][((x >> 4) + (y >> 4)) & 3];
+  });
+  const rp = reducePicture(part, { reserved: RESERVED }), op = within(rp, 'an image that fits but for a part'), sp = rounded(part, 0);
+  let outside = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (!(x >= 64 && x < 128 && y >= 64 && y < 128) && op[y * W + x] !== sp[y * W + x]) outside++;
+  check(!rp.exact && outside === 0 && rp.counts.tilesChanged <= 64, `only the part that does not fit is changed: ${rp.counts.tilesChanged} tiles (${outside} pixels beside it)`);
+}
+
+{
+  // transparent pixels: the back area colour
+  const rgba = image((x, y) => ((x - 128) ** 2 + (y - 112) ** 2 < 60 * 60 ? ((x >> 3) & 1 ? 0x001f : 0x7fff) : -1));
+  rgba[3] = 100; rgba[0] = 255; // (less than half there: transparent)
+  const r = reducePicture(rgba, { reserved: RESERVED }), out = within(r, 'an image with transparent pixels');
+  check(r.counts.transparent > 10000 && r.exact, `${r.counts.transparent} transparent pixels`);
+  const back = r.palette[0];
+  check((back === 0x001f || back === 0x7fff) && out[0] === back && out[W * H - 1] === back && differing(out, rounded(rgba, back)) === 0, 'they show the back area colour: the most frequent of the image\'s colours');
+  const rb = reducePicture(rgba, { reserved: RESERVED, back: 0x1234 }), ob = reducedImage(rb);
+  check(rb.palette[0] === 0x1234 && ob[0] === 0x1234 && rb.exact && differing(ob, rounded(rgba, 0x1234)) === 0, 'or the one given');
+  // nothing but transparent pixels
+  const none = reducePicture(new Uint8Array(W * H * 4), { reserved: RESERVED });
+  check(none.counts.tiles === 1 && none.counts.used === 1 && none.palette[0] === 0 && none.exact, 'an image of nothing: one empty tile on black');
+}
+
+{
+  // other sizes
+  const small = new Uint8Array(100 * 60 * 4).fill(255);
+  const p = placeImage(small, 100, 60);
+  check(p.x === 72 && p.y === 80 && p.rgba.length === W * H * 4, `a smaller image is put in the middle, on the tiles' grid: at ${p.x}, ${p.y}`);
+  let inside = 0, outside = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const a = p.rgba[(y * W + x) * 4 + 3]; if (x >= 72 && x < 172 && y >= 80 && y < 140) inside += a === 255 ? 1 : 0; else outside += a; }
+  check(inside === 6000 && outside === 0, 'with transparent pixels around it');
+  const full = new Uint8Array(W * H * 4).fill(9);
+  check(same(placeImage(full, W, H).rgba, full), 'one of the screen\'s size as it is');
+  let threw = '';
+  try { placeImage(new Uint8Array(257 * 224 * 4), 257, 224); } catch (e) { threw = String(e instanceof Error ? e.message : e); }
+  check(/257×224/.test(threw) && /larger/.test(threw), `a larger one is refused: ${threw}`);
+  threw = '';
+  try { reducePicture(new Uint8Array(16)); } catch (e) { threw = String(e instanceof Error ? e.message : e); }
+  check(threw !== '', `the reduction takes a screen: ${threw}`);
+}
+
+if (bad) { console.error(`${bad} failed`); process.exit(1); }
+console.log('all ok');
