@@ -11,7 +11,7 @@ import type { LeftOut } from './bootsnapshot.ts';
 import { PPU } from './ppu.ts';
 import { holds, type RomReads } from './romdeps.ts';
 import { emptyPicture, presentsPicture, writePicture, pictureFit, gameWrites, putPicture, bg1Chars, showsBg1, pictureDataMask,
-  PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE, PICTURE_CHARS, type PresentsPicture, type PictureFit } from './presentspicture.ts';
+  PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE, PICTURE_CHARS, MAX_TIME, type PresentsPicture, type PictureFit } from './presentspicture.ts';
 
 const W = 256, H = 224;
 
@@ -34,7 +34,7 @@ function keptBy<T>(learn: (emu: LevelEmulator) => T): (emu: LevelEmulator) => T 
 // Whether a picture can be made (pictureFit), and what the game writes itself while the screen shows (gameWrites):
 // each run from power-on once, and again when a ROM byte the game read for it changed.
 export const keptPictureFit: (emu: LevelEmulator) => PictureFit = keptBy(pictureFit);
-export const keptGameWrites: (emu: LevelEmulator) => { colours: number[]; tiles: number[] } = keptBy(gameWrites);
+export const keptGameWrites: (emu: LevelEmulator) => { colours: number[]; tiles: number[]; time: number } = keptBy(gameWrites);
 
 // Whether the ROM's changes since generation `gen` are the picture's own bytes only (`before`: pictureDataMask then):
 // a stroke, a colour, a slot's file number, the logo shown or not – written, undone or done again. Then the machine
@@ -137,10 +137,11 @@ export function blankPictureTile(vram: Uint8Array, taken: number[], charBase = P
 // of the logo's file (blankPictureTile; `state`: the machine showing the screen), the logo over it, the back area
 // colour the screen's. The other colours are the BG palettes as the game has them on its title screen (the
 // emulator's boot) – colours to see a slot's tiles in until the palette is the picture's own; the game's own on this
-// screen are black.
+// screen are black. No fades, and the time the game counts now.
 export function newPicture(emu: LevelEmulator, state: SnesState): PresentsPicture {
-  const pic = emptyPicture(), title = emu.bootState().cgram as Uint8Array, here = state.cgram as Uint8Array;
-  pic.tilemap.fill(blankPictureTile(state.vram as Uint8Array, keptGameWrites(emu).tiles));
+  const pic = emptyPicture(), title = emu.bootState().cgram as Uint8Array, here = state.cgram as Uint8Array, game = keptGameWrites(emu);
+  pic.tilemap.fill(blankPictureTile(state.vram as Uint8Array, game.tiles));
+  if (game.time >= 1 && game.time <= MAX_TIME) pic.time = game.time;
   for (let i = 1; i < PICTURE_COLOURS; i++) pic.palette[i] = (title[i * 2] | (title[i * 2 + 1] << 8)) & 0x7fff;
   pic.palette[0] = (here[0] | (here[1] << 8)) & 0x7fff;
   return pic;

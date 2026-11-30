@@ -10,6 +10,7 @@ import { decodeTile } from './gfx.ts';
 import { TileCache, blit8, charBase } from './render.ts';
 import { assemble } from './asar.ts';
 import { missingPatch } from './patches.ts';
+import { bootFrames } from './presentspicture.ts';
 import { lz2Compress, lz2Decompress } from './lz2.ts';
 import { owExanimDataRanges, type RomRead } from './exanim.ts';
 import { hasOwnContent } from './level.ts';
@@ -940,7 +941,8 @@ export class OverworldEmulator {
       try {
         s.reset();
         let f = 0;
-        while (s.wram[RAM.gameMode] !== GM.title && f++ < 2000) s.runFrame();
+        const max = bootFrames(this.rom);
+        while (s.wram[RAM.gameMode] !== GM.title && f++ < max) s.runFrame();
       } finally { s.romReads = outer; }
       this.titleState = s.saveState();
       this.title = { reads, rom: this.rom.data.slice() };

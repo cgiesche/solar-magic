@@ -2,6 +2,9 @@
 // game emulated from power-on: VRAM, CGRAM and the screen are the picture's, pixel by pixel, the clean game's logo
 // over it or left out; the time, the sound and the title screen after it are as without; written again, removed (the
 // ROM as before); what can't be written; a screen another patch draws, or the game sets up another way, gets none.
+// The picture's timing: the screen's brightness over the frames is the fades set, the game mode lasts the time set
+// (more than the game's byte holds too), the title screen after it is the same machine; beside a patch that fades or
+// times the screen itself the picture is made without, and the time is the game's.
 import { Rom, snesToPc } from '../src/core/rom.ts';
 import { Snes, type SnesState } from '../src/core/snes.ts';
 import { PPU } from '../src/core/ppu.ts';
@@ -15,7 +18,7 @@ import { decodeTile } from '../src/core/gfx.ts';
 import { reachScreens } from '../src/core/pregame.ts';
 import { learnPresents } from '../src/core/presents.ts';
 import { emptyPicture, writePicture, removePicture, presentsPicture, picturePatch, pictureFit, presentsDrawing, gameColours, shownPicture, fitsPictureSlot, pictureTile,
-  PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
+  pictureTiming, timingFit, gameWrites, fadeInBrightness, fadeOutBrightness, GAME_TIME, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_SLOTS, PICTURE_COLOURS, PICTURE_FIRST_TILE, SLOT_TILES, SLOT_BYTES, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { editorImage } from './fixture.ts';
 
 let bad = 0;
@@ -35,6 +38,7 @@ interface Run {
   ports: string; // the sound driver's ports, each frame Nintendo Presents shows
   torn: number; // lit frames after Nintendo Presents, before the screen goes off for the title screen's load, that show another picture
   title: Snes; // the machine on the title screen
+  bright: number[]; // the screen's brightness, each frame from the first Nintendo Presents shows in until the screen goes off for the title screen's load
 }
 function run(rom: Rom): Run {
   const s = new Snes(rom.data), ppu = new PPU(s), w = s.wram, sound: string[] = [], ports: string[] = [];
@@ -42,19 +46,25 @@ function run(rom: Rom): Run {
   s.hook = { onWramWrite: (a, v) => { if ((a === RAM.sfxRequest || a === RAM.musicRequest) && v && w[RAM.gameMode] < GM.title) sound.push(`${a.toString(16)}=${v}`); } };
   s.powerOn();
   let first = -1, time = 0, frame: Uint32Array | null = null, state: SnesState | null = null, torn = 0, key = '', loading = false;
+  const bright: number[] = [];
+  let lit = -1;
   const shows = () => { const p = shownPicture(s.saveState()); return p ? `${p.tilemap.join()}|${p.palette.filter((_, i) => !GAME.includes(i)).join()}|${p.tiles.subarray(PICTURE_FIRST_TILE * 64).join()}` : ''; };
-  for (let f = 0; f < 1200 && w[RAM.gameMode] !== GM.title; f++) {
+  for (let f = 0; f < 6000 && w[RAM.gameMode] !== GM.title; f++) {
     s.runFrame();
-    const m = w[RAM.gameMode], inidisp = s.ppuRegs[0x00];
+    const m = w[RAM.gameMode], inidisp = s.ppuRegs[0x00], last = lit;
+    lit = inidisp;
+    if (first >= 0 || m === GM.presents) { if (inidisp & 0x80) loading = true; else if (!loading) bright.push(inidisp & 0x0f); }
     if (m === GM.presents) {
       if (first < 0) first = f;
       ports.push(Array.from(s.apuIn).join('.'));
-      if (++time === 32) { frame = ppu.frame.slice(); state = s.saveState(); key = shows(); }
+      ++time;
+      // (the picture taken at the screen's 32nd frame, or the first after it that is lit as the one before – with a fade in: after it)
+      if (!frame && time >= 32 && (inidisp & 0x0f) && inidisp === last) { frame = ppu.frame.slice(); state = s.saveState(); key = shows(); }
     } else if (first >= 0 && inidisp & 0x80) loading = true; // (the screen off: the title screen loads)
     else if (first >= 0 && !loading && (inidisp & 0x0f) && shows() !== key) torn++;
   }
   s.hook = null;
-  return { first, time, frame: frame!, state: state!, sound: sound.join(' '), ports: ports.join(' '), torn, title: s };
+  return { first, time, frame: frame!, state: state!, sound: sound.join(' '), ports: ports.join(' '), torn, title: s, bright };
 }
 
 // The picture's screen as colours (15 bit), without the logo: each entry's tile from its slot's file, flipped, in its
@@ -110,7 +120,8 @@ function testPicture(rom: Rom): { pic: PresentsPicture; files: Map<number, Uint8
   }
   return { pic, files };
 }
-const samePicture = (a: PresentsPicture | null, b: PresentsPicture) => !!a && same(a.slots, b.slots) && same(a.palette, b.palette) && same(a.tilemap, b.tilemap) && a.logo === b.logo;
+const samePicture = (a: PresentsPicture | null, b: PresentsPicture) => !!a && same(a.slots, b.slots) && same(a.palette, b.palette) && same(a.tilemap, b.tilemap) && a.logo === b.logo
+  && a.fadeIn === b.fadeIn && a.time === b.time && a.fadeOut === b.fadeOut;
 const rats = (rom: Rom) => rom.scanRats().length;
 // the ROM's blocks in free space, whatever their place
 const payloads = (rom: Rom) => rom.scanRats().map((b) => rom.data.subarray(b.start + 8, b.start + 8 + b.size).join()).sort().join('|');
@@ -135,10 +146,12 @@ check(same(GAME, [0x64]), `the game writes one of the palette's colours itself w
   const ms = Date.now() - t0, entry = picturePatch(rom), blocks1 = rats(rom);
   check(!!entry && samePicture(presentsPicture(rom), pic), `written: the patch installed, the picture read back (${ms} ms)`);
   const hook = snesToPc(0x0093ea);
+  const tick = snesToPc(0x00940f);
   let changed = 0, outside = 0;
-  for (let o = 0; o < 0x80000; o++) if (rom.data[o] !== before[o]) { changed++; if ((o < hook || o >= hook + 7) && !(o >= 0x7fd7 && o < 0x7fe0)) outside++; }
+  for (let o = 0; o < 0x80000; o++) if (rom.data[o] !== before[o]) { changed++; if ((o < hook || o >= hook + 7) && (o < tick || o >= tick + 5) && !(o >= 0x7fd7 && o < 0x7fe0)) outside++; }
   check(changed > 0 && outside === 0 && same(rom.data.subarray(snesToPc(0x0093c0), snesToPc(0x0093c5)), base.subarray(snesToPc(0x0093c0), snesToPc(0x0093c5))),
-    `of the game's code only the 7 bytes at $0093EA changed; the sound's code at $0093C0 is the game's (${changed} bytes, ${outside} elsewhere)`);
+    `of the game's code only the 7 bytes at $0093EA and the 5 at $00940F changed; the sound's code at $0093C0 is the game's (${changed} bytes, ${outside} elsewhere)`);
+  check(pictureTiming(rom) && timingFit(emu).ok && pic.fadeIn === 0 && pic.fadeOut === 0 && pic.time === GAME_TIME, 'the patch times the screen: no fades, the clean game\'s time');
 
   // the game emulated: VRAM, CGRAM and the screen are the picture's
   const r = run(rom), shown = shownPicture(r.state);
@@ -160,7 +173,7 @@ check(same(GAME, [0x64]), `the game writes one of the palette's colours itself w
   const wrong = wrongPixels(rest, restWant);
   check(wrong === 0, `every other pixel of the screen is the picture's: tile, flip and palette (${wrong} wrong)`);
   // the time, the sound, the way on
-  check(r.time === clean.time && r.time > 0x40, `the time is as before: ${r.time} frames (first shown in frame ${r.first}, the clean game's in ${clean.first})`);
+  check(r.time === clean.time && r.time > 0x40 && same(r.bright, clean.bright), `the time and the brightness of every frame are as before: ${r.time} frames (first shown in frame ${r.first}, the clean game's in ${clean.first})`);
   check(r.sound === clean.sound && r.sound !== '' && r.ports === clean.ports, `the sound is as before: asked for ${r.sound}, the driver's ports the same every frame`);
   check(r.torn === 0, 'while the screen fades out and the title screen loads, no lit frame shows another picture');
   const a = clean.title, b = r.title;
@@ -168,7 +181,7 @@ check(same(GAME, [0x64]), `the game writes one of the palette's colours itself w
   // the editor's own look at the screen
   const emu2 = new LevelEmulator(rom), pr = reachScreens(emu2).find((x) => x.id === 'presents');
   const logo = pr ? learnPresents(emu2, pr) : null;
-  check(!!pr && samePictureShown(pr.state, pic) && logo?.objs.length === 4 && logo.time?.value === 0x40, 'reached as a screen of the pre-game with the picture; the logo\'s fields are found as before');
+  check(!!pr && samePictureShown(pr.state, pic) && logo?.objs.length === 4 && logo.time === null, 'reached as a screen of the pre-game with the picture; the logo\'s tiles are found as before, the time is no byte of the game\'s now');
 
   // without the logo: no OBJ, the whole screen the picture's
   const none = { ...pic, logo: false };
@@ -203,6 +216,71 @@ check(same(GAME, [0x64]), `the game writes one of the palette's colours itself w
 function samePictureShown(st: SnesState, pic: PresentsPicture): boolean {
   const p = shownPicture(st);
   return !!p && same(p.tilemap, pic.tilemap) && samePalette(p.palette, pic.palette) && p.logo === pic.logo;
+}
+
+// ---- the timing ----
+const LOAD = clean.time - GAME_TIME; // the frames the game stays on the screen after its count: its load of GFX32/33
+const sameMachine = (a: Snes, b: Snes) => same(a.vram, b.vram) && same(a.cgram, b.cgram) && same(a.ppuRegs, b.ppuRegs) && same(a.wram, b.wram) && same(a.oam, b.oam);
+// the game's own fade to black, as the clean game shows it after the screen
+const gameFade = clean.bright.slice(clean.bright.findIndex((b) => b < 15));
+{
+  const rom = fresh(), emu = new LevelEmulator(rom), { pic } = testPicture(rom);
+  check(gameWrites(emu).time === GAME_TIME && clean.bright.slice(0, clean.time).every((b) => b === 15) && gameFade.length > 15 && gameFade[gameFade.length - 1] === 0,
+    `the clean game counts ${GAME_TIME} frames at full brightness, stays ${LOAD} more, and fades out in ${gameFade.length} frames`);
+  writePicture(emu, pic);
+  const timed = run(rom);
+  for (const [fadeIn, time, fadeOut] of [[10, 64, 0], [0, 30, 20], [30, 5, 7], [3, 2, 40], [0, 700, 0], [0, 255, 0], [MAX_FADE, 1, MAX_FADE], [1, 300, 1], [MAX_FADE, MAX_TIME, MAX_FADE]]) {
+    const p = { ...pic, fadeIn, time, fadeOut };
+    writePicture(emu, p);
+    const r = run(rom), what = `fade in ${fadeIn}, time ${time}, fade out ${fadeOut}`;
+    // the brightness, frame by frame: the fade in from black, full for the time and the game's load, the fade out down to 1
+    // and the game's step to black – or the game's own fade. (After the load the game's next frame follows at once:
+    // the fade out's first frame is the load's last.)
+    const want: number[] = [];
+    for (let k = 0; k < fadeIn; k++) want.push(fadeInBrightness(k, fadeIn));
+    const full = time + LOAD + 1;
+    for (let k = 0; k < full; k++) want.push(15);
+    if (fadeOut) { for (let k = 1; k <= fadeOut; k++) want.push(fadeOutBrightness(k, fadeOut)); want.push(0); } else want.push(...gameFade);
+    const lasts = fadeIn + time + LOAD + (fadeOut ? fadeOut - 1 : 0);
+    check(samePicture(presentsPicture(rom), p) && same(r.bright.slice(0, want.length), want) && r.bright.slice(want.length).every((b) => b === 0),
+      `${what}: the screen's brightness is the fades', frame by frame (${r.bright.length} frames, ${r.bright.findIndex((b, i) => b !== (want[i] ?? 0))} the first other)`);
+    check(r.time === lasts && r.first === timed.first, `${what}: the game mode lasts ${r.time} frames – the fade in, the time, the game's ${LOAD} and the fade out`);
+    check(sameMachine(clean.title, r.title) && r.sound === clean.sound && r.torn === 0 && samePictureShown(r.state, p), `${what}: the picture shows, the sound is asked for, the title screen after it is the same machine`);
+  }
+  // the editor's own way to the title screen takes the longest screen too, and its look at the screen is the lit one
+  {
+    const emu2 = new LevelEmulator(rom), t0 = Date.now();
+    let boot = '';
+    try { emu2.bootState(); } catch (e) { boot = String(e); }
+    const ms = Date.now() - t0, pr = reachScreens(emu2).find((x) => x.id === 'presents');
+    check(!boot && !!pr && ((pr.state.ppuRegs as Uint8Array)[0x00] & 0x8f) === 0x0f, `the longest fades and time: the editor's emulator boots through them to the title screen (${ms} ms), the screen it shows is at full brightness ${boot}`);
+  }
+  // what is no timing
+  const at = rom.data.slice(), no: string[] = [];
+  for (const p of [{ ...pic, fadeIn: MAX_FADE + 1 }, { ...pic, fadeOut: -1 }, { ...pic, time: 0 }, { ...pic, time: MAX_TIME + 1 }, { ...pic, time: 1.5 }]) {
+    try { writePicture(emu, p); no.push(''); } catch (e) { no.push(String(e)); }
+  }
+  check(no.every((e) => e) && same(rom.data, at), `a fade of more than ${MAX_FADE} frames, a time of none or of more than ${MAX_TIME}: not written (${no[2]})`);
+  removePicture(rom);
+  check(same(rom.data.subarray(0, 0x80000), base.subarray(0, 0x80000)) && same(run(rom).bright, clean.bright), 'removed: the game\'s code is its own, the screen\'s brightness the game\'s');
+}
+// beside a patch that times or fades the screen itself (as the community's Intro Logo and fade patches do): the
+// picture is made without the timing, the time is the game's
+for (const [name, asm] of [
+  ['A count of its own', 'lorom\norg $00940F\n  JSL T\n  NOP\nfreecode\nT:\n  DEC $1DF5 : BEQ +\n  REP #$20 : LDA #$9419 : STA $01,s : SEP #$20\n+ RTL\n'],
+  ['A brightness of its own', 'lorom\norg $0093CA\n  JSL B\n  NOP\nfreecode\nB:\n  LDA #$0E : STA $0DAE\n  RTL\n'],
+]) {
+  const rom = fresh(), emu = new LevelEmulator(rom);
+  const other = applyPatch(rom, { name, main: 'a.asm', kind: 'patch', files: new Map([['a.asm', asm]]) });
+  const d = presentsDrawing(emu), fit = timingFit(emu), { pic } = testPicture(rom);
+  let err = '';
+  try { writePicture(emu, { ...pic, fadeIn: 20, time: 300, fadeOut: 20 }); } catch (e) { err = String(e); }
+  const r = run(rom), fit2 = timingFit(emu);
+  check(other.ok && d.timedBy.map((p) => p.name).join() === name && !fit.ok && fit.by.join() === name && pictureFit(emu).ok, `“${name}”, a patch's: named, the picture's patch would not time the screen (${fit.ok ? '' : fit.why})`);
+  check(!err && !pictureTiming(rom) && !fit2.ok && samePictureShown(r.state, pic) && r.time === clean.time && r.bright.slice(0, r.time).every((b) => b === r.bright[0]) && r.bright[0] >= 14,
+    `beside it the picture is made without the timing: it shows, the time (${r.time} frames) and the brightness are the game's and that patch's ${err}`);
+  const tick = snesToPc(0x00940f);
+  check(name !== 'A brightness of its own' || same(rom.data.subarray(tick, tick + 12), base.subarray(tick, tick + 12)), 'the game\'s count at $00940F is not hooked');
 }
 
 // beside a patch that rewrites the sound's code at $0093C0, as AddmusicK does: a picture is made, both work

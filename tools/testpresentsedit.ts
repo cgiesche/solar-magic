@@ -58,6 +58,7 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
   check(blank < PICTURE_FIRST_TILE && !writes.tiles.includes(blank), `an empty tile of the logo's file that the game does not write: ${blank.toString(16)}`);
   const first = newPicture(emu, pr.state);
   check(first.tilemap.every((e) => e === blank) && first.slots.every((n) => n === emptyPicture().slots[0]) && first.logo && first.palette.some((c) => c !== 0), 'a picture to begin with: no files, every tile the empty one, colours to see tiles in, the logo over it');
+  check(first.fadeIn === 0 && first.fadeOut === 0 && first.time === writes.time && writes.time === 0x40, `no fades, and the time the game counts: ${first.time} frames`);
   writePicture(emu, first);
   check(same(presentsPicture(rom)!.tilemap, first.tilemap) && same(presentsPicture(rom)!.palette, first.palette), 'written and read back');
   const pr1 = presents(emu), after = pictureView(emu, pr1.state);
@@ -93,6 +94,14 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
   check(back.slots[2] === 0x80 && !back.logo && back.tilemap[5] === (pictureTile(2, 9) | PIC.flipX) && back.palette[0x21] === 0x1234 && same(changed.tilemap, back.tilemap), 'a change of the picture is written');
   check(pictureOnlyChange(emu, gen, mask), 'a slot\'s file and the logo left out too');
   { const g = rom.gen, m = pictureDataMask(rom); file(rom, 0x81, 2); check(!pictureOnlyChange(emu, g, m), 'a graphics file imported is not the picture\'s bytes'); }
+  {
+    // the timing changes when and how bright the game shows the screen: the game is run again
+    const g = rom.gen, m = pictureDataMask(rom);
+    changePicture(emu, (p) => { p.fadeIn = 20; p.time = 300; });
+    const lit = presents(emu);
+    check(!pictureOnlyChange(emu, g, m) && ((lit.state.ppuRegs as Uint8Array)[0x00] & 0x8f) === 0x0f, 'a fade and a time written are not the picture\'s bytes only; the screen reached anew is the lit one');
+    changePicture(emu, (p) => { p.fadeIn = 0; p.time = 0x40; });
+  }
   check(same(keptGameWrites(emu).colours, gw.colours) && same(keptGameWrites(emu).tiles, gw.tiles), 'with a file in a slot and without the logo the game writes what it wrote');
   let threw = '';
   try { changePicture(emu, (p) => { p.slots[0] = 0x00; }); } catch (e) { threw = String(e instanceof Error ? e.message : e); }

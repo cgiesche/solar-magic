@@ -17,6 +17,7 @@ import { findSpriteTables, spriteTablesHold } from './spritetables.ts';
 import { applyTriggers, type TriggerView } from './extrigger.ts';
 import { inputHash, levelInput } from './inputs.ts';
 import { driveOn } from './drive.ts';
+import { bootFrames } from './presentspicture.ts';
 import { GM, RAM, SPR, MAP_BASE, MAP_SIZE, MAP_HI, CDM16_FLAGS, MUSIC_FADE, getS16, set16, setSpritePos, freezeActors } from './ram.ts';
 
 export const OV_L1 = 0x0000; // overlay offsets
@@ -181,9 +182,10 @@ export class LevelEmulator {
     try {
       reads = record(this.rom, () => {
         let f = 0;
+        const max = bootFrames(this.rom);
         while (s.wram[RAM.gameMode] !== GM.title) {
           s.runFrame();
-          if (++f > 2000) throw new Error('boot did not reach title screen');
+          if (++f > max) throw new Error('boot did not reach title screen');
         }
       }, { cpu: s, mask: () => mask, counted: false, fine: find }).reads;
     } finally {

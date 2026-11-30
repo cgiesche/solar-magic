@@ -36,6 +36,11 @@ export const RAM = {
   introLevel: 0x0109, // level the game starts with instead of the overworld (0 = none)
   padHeld: 0x15, // the joypad's B, Y, Select, Start and directions as the game has them held
   titleMoveIndex: 0x1df4, titleMoveTimer: 0x1df5, // title screen movement: the game's place in its table, the frames left of the pair played
+  // Nintendo Presents: the game counts its time down in $1DF5 (the title screen movement's timer later). The editor's
+  // picture patch counts there instead, where it times the screen (presentspicture.ts): the frames of the fade or of
+  // the time (16 bit, $1DF4–$1DF5) and which of them ($1DF6: 0 fading in, 1 the time, 2 fading out). The game uses
+  // none of the three before its title screen loads, which writes them anew; the patch leaves them at 0 as the game does.
+  presentsTimer: 0x1df5, presentsFrames: 0x1df4, presentsPhase: 0x1df6,
 
   // camera: layer 1 position (16-bit) and its copy for the next frame, layer 3 position
   layer1X: 0x1a, layer1Y: 0x1c,
