@@ -29,7 +29,7 @@ import type { GfxTarget } from './target.ts';
 import { gfxName, lmAnimName } from './map16tab.ts';
 import { gfxBytes, hasGfx, createGfx, ANIM_FILE } from '../../core/gfxfiles.ts';
 import { layerSlots, slotOfTile, type GfxSlot } from '../../core/gfxslots.ts';
-import { cssOf, htmlOf } from './palettetab.ts';
+import { cssOf, htmlOf } from '../coloredit.ts';
 import { remapSlot } from '../../core/remap.ts';
 import { remapEditor } from '../remaplist.ts';
 import type { LevelRender } from '../../core/levelemu.ts';

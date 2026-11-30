@@ -39,7 +39,7 @@
 
 import type { LevelEmulator } from './levelemu.ts';
 import type { Rom } from './rom.ts';
-import type { SnesState } from './snes.ts';
+import type { Snes, SnesState } from './snes.ts';
 import { snesToPc } from './rom.ts';
 import { applyPatch, uninstallPatch, type PatchSource } from './patchapply.ts';
 import { listPatches, overlaps, EDITOR_PATCH_KINDS, type PatchEntry } from './patchreg.ts';
@@ -47,6 +47,7 @@ import { asarReady } from './asar.ts';
 import { drive } from './drive.ts';
 import { editorPatch, missingPatch, gfxEntry, gfxHex, GFX_NONE, RAW_GFX_SIZES } from './patches.ts';
 import { lz2Compress, lz2Decompress } from './lz2.ts';
+import { gfxBytes } from './gfxfiles.ts';
 import { decodeTile } from './gfx.ts';
 import { GM, RAM } from './ram.ts';
 
@@ -96,6 +97,8 @@ const FLAG_LOGO = 0x01;
 // VRAM (word addresses): BG1's graphics, the slots (those after the third past VRAM's end, at its start), the tilemap
 const CHAR_BASE = 0x6000, MAP_VRAM = 0x5c00;
 const slotVram = (k: number): number => (CHAR_BASE + pictureTile(k, 0) * 16) & 0x7fff;
+export const PICTURE_CHARS = CHAR_BASE * 2; // BG1's graphics in VRAM (bytes): a tilemap entry's tile 000
+export const PICTURE_TILES = PICTURE_FIRST_TILE + PICTURE_SLOTS * SLOT_TILES; // the tile numbers a tilemap entry has
 const MAP_ROWS = 32, MAP_BYTES = PICTURE_COLS * MAP_ROWS * 2; // the tilemap as uploaded: BG1's whole, the rows below the screen too
 const GAME_DECOMP = 0x80ba3b; // the game's decompression of a graphics file, from where it has the file's address in $8A
 const RAW_4BPP = RAW_GFX_SIZES.indexOf(SLOT_BYTES) + 1; // the editor's flag of a file stored raw with a slot's size
@@ -220,6 +223,17 @@ function findData(rom: Rom): number | null {
   return rom.r24(base + 5);
 }
 
+// Where the picture's data is in the ROM (1: its bytes; of the ROM's size): the slots, the palette, whether the logo
+// shows, and the tilemap. What the game does on the screen but for the picture does not depend on them.
+export function pictureDataMask(rom: Rom): Uint8Array {
+  const mask = new Uint8Array(rom.data.length), d = findData(rom);
+  if (d === null) return mask;
+  mask.fill(1, snesToPc(d), snesToPc(d) + D_PALETTE + PICTURE_COLOURS * 2);
+  const map = rom.r24(d + D_MAP), at = map ? snesToPc(map) - 8 : -1, size = at >= 0 ? rom.isRatsAt(at) : -1;
+  if (size > 0) mask.fill(1, at, at + 8 + size);
+  return mask;
+}
+
 // The picture as the ROM has it (null: none – the screen is the game's).
 export function presentsPicture(rom: Rom): PresentsPicture | null {
   const d = findData(rom);
@@ -268,18 +282,24 @@ export function presentsDrawing(emu: LevelEmulator): { setup: boolean; by: Patch
   return { setup, by: [...by] };
 }
 
-// The palette's colours the game writes itself while Nintendo Presents shows, every frame anew (the clean game: its
-// flashing yellow): not the picture's – what the picture has there never shows. The emulator's machine is left in
-// the last state run.
-export function gameColours(emu: LevelEmulator): number[] {
+// What the game writes itself while Nintendo Presents shows, every frame anew: of the palette its colours (the clean
+// game: its flashing yellow) – not the picture's, what the picture has there never shows – and of BG1's graphics the
+// tiles (by a tilemap entry's tile number; the clean game: a few of the logo's file, where the player's tiles go in a
+// level) – not tiles to draw a picture with. The emulator's machine is left in the last state run.
+export function gameWrites(emu: LevelEmulator): { colours: number[]; tiles: number[] } {
   emu.ensureBoot();
-  const s = emu.snes, w = s.wram, taken = new Set<number>();
+  const s = emu.snes, w = s.wram, colours = new Set<number>(), tiles = new Set<number>();
   drive(s, { from: null }, (d) => {
-    d.watch({ onCgramWrite: (a) => { if (w[RAM.gameMode] === GM.presents && a < PICTURE_COLOURS * 2) taken.add(a >> 1); } });
+    d.watch({
+      onCgramWrite: (a) => { if (w[RAM.gameMode] === GM.presents && a < PICTURE_COLOURS * 2) colours.add(a >> 1); },
+      onVramWrite: (a) => { if (w[RAM.gameMode] === GM.presents) { const t = ((a - PICTURE_CHARS) & 0xffff) >> 5; if (t < PICTURE_TILES) tiles.add(t); } },
+    });
     for (let f = 0; f < PRESENTS_FRAMES && w[RAM.gameMode] <= GM.presents; f++) d.frame();
   });
-  return [...taken].sort((a, b) => a - b);
+  const sorted = (of: Set<number>) => [...of].sort((a, b) => a - b);
+  return { colours: sorted(colours), tiles: sorted(tiles) };
 }
+export const gameColours = (emu: LevelEmulator): number[] => gameWrites(emu).colours;
 
 // Whether a picture can be made, or why not: `by` names the patches that draw the screen.
 export type PictureFit = { ok: true } | { ok: false; why: string; by: string[] };
@@ -295,6 +315,15 @@ export function pictureFit(emu: LevelEmulator): PictureFit {
 }
 
 // ---- writing ----
+// The tilemap as the game uploads it: BG1's whole, 32 rows. The rows below the screen are the first slot's first
+// tile, the last one the first row upside down (see above).
+function uploadedTilemap(tilemap: Uint16Array): Uint8Array {
+  const map = new Uint16Array(PICTURE_COLS * MAP_ROWS).fill(PICTURE_FIRST_TILE), bytes = new Uint8Array(MAP_BYTES);
+  map.set(tilemap);
+  for (let x = 0; x < PICTURE_COLS; x++) map[(MAP_ROWS - 1) * PICTURE_COLS + x] = tilemap[x] ^ PIC.flipY;
+  map.forEach((v, i) => { bytes[i * 2] = v & 0xff; bytes[i * 2 + 1] = v >> 8; });
+  return bytes;
+}
 function checkPicture(rom: Rom, pic: PresentsPicture): void {
   if (pic.slots.length !== PICTURE_SLOTS || pic.palette.length !== PICTURE_COLOURS || pic.tilemap.length !== CELLS) throw new Error('Not a Nintendo Presents picture');
   pic.slots.forEach((n, k) => {
@@ -316,14 +345,9 @@ export function writePicture(emu: LevelEmulator, pic: PresentsPicture): void {
     if (!r.ok) throw new Error(`The Nintendo Presents picture's patch could not be installed: ${r.errors.join(' ')}`);
     d = findData(rom)!;
   }
-  // (the rows below the screen: the first slot's first tile, the last one the first row upside down – see above)
-  const map = new Uint16Array(PICTURE_COLS * MAP_ROWS).fill(PICTURE_FIRST_TILE), bytes = new Uint8Array(MAP_BYTES);
-  map.set(pic.tilemap);
-  for (let x = 0; x < PICTURE_COLS; x++) map[(MAP_ROWS - 1) * PICTURE_COLS + x] = pic.tilemap[x] ^ PIC.flipY;
-  map.forEach((v, i) => { bytes[i * 2] = v & 0xff; bytes[i * 2 + 1] = v >> 8; });
   const old = rom.r24(d + D_MAP);
   if (old) rom.freeAt(old);
-  rom.w24(d + D_MAP, rom.allocWrite(lz2Compress(bytes)));
+  rom.w24(d + D_MAP, rom.allocWrite(lz2Compress(uploadedTilemap(pic.tilemap))));
   rom.w8(d + D_FLAGS, pic.logo ? FLAG_LOGO : 0);
   pic.slots.forEach((n, k) => rom.w16(d + D_SLOTS + k * 2, n));
   const pal = new Uint8Array(PICTURE_COLOURS * 2);
@@ -343,13 +367,40 @@ export function removePicture(rom: Rom): void {
 // (1024 tiles of 64, by a tilemap entry's tile number), whether OBJ are on the main screen. null: BG1 is not on the
 // main screen – no picture. The scroll is taken to be the patch's: the tilemap's first entry at the screen's top left.
 export interface ShownPicture { tilemap: Uint16Array; palette: Uint16Array; tiles: Uint8Array; logo: boolean }
+// where a machine's PPU has BG1's tilemap and graphics in VRAM (bytes)
+const bg1Map = (regs: Uint8Array): number => (regs[0x07] & 0xfc) << 9;
+export const bg1Chars = (regs: Uint8Array): number => (regs[0x0b] & 0x0f) << 13;
+export const showsBg1 = (regs: Uint8Array): boolean => !!(regs[0x2c] & TM_BG1); // BG1 on the main screen: as with a picture
 export function shownPicture(st: SnesState): ShownPicture | null {
   const regs = st.ppuRegs as Uint8Array, vram = st.vram as Uint8Array, cgram = st.cgram as Uint8Array;
-  if (!(regs[0x2c] & TM_BG1)) return null;
-  const map = (regs[0x07] & 0xfc) << 9, chars = (regs[0x0b] & 0x0f) << 13;
+  if (!showsBg1(regs)) return null;
+  const map = bg1Map(regs), chars = bg1Chars(regs);
   const tilemap = new Uint16Array(CELLS), palette = new Uint16Array(PICTURE_COLOURS), tiles = new Uint8Array(1024 * 64);
   for (let i = 0; i < CELLS; i++) tilemap[i] = vram[(map + i * 2) & 0xffff] | (vram[(map + i * 2 + 1) & 0xffff] << 8);
   for (let i = 0; i < PICTURE_COLOURS; i++) palette[i] = cgram[i * 2] | (cgram[i * 2 + 1] << 8);
   for (let t = 0; t < 1024; t++) decodeTile(vram, (chars + t * 32) & 0xffff, 4, tiles, t * 64); // (past VRAM's end: at its start)
   return { tilemap, palette, tiles, logo: !!(regs[0x2c] & TM_OBJ) };
+}
+
+// A picture put into a machine that shows one (shownPicture), as the game would have it there had the ROM this
+// picture: the tilemap, the palette (its colour 0 where the game's NMI takes the back area colour from too), the
+// slots' files – `files`: a slot's file as bytes instead of the ROM's (a file not in the ROM yet; null or none: the
+// ROM's) – and the logo's OBJ on the main screen or off it. For a picture drawn before it is written (a stroke
+// being painted, a picture about to be imported); false: the machine shows no picture, nothing was put.
+export function putPicture(s: Snes, rom: Rom, pic: PresentsPicture, files: (Uint8Array | null)[] = []): boolean {
+  const regs = s.ppuRegs, vram = s.vram;
+  if (!showsBg1(regs)) return false;
+  const map = bg1Map(regs), chars = bg1Chars(regs);
+  uploadedTilemap(pic.tilemap).forEach((v, i) => { vram[(map + i) & 0xffff] = v; });
+  pic.slots.forEach((n, k) => {
+    const data = files[k] ?? (n === GFX_NONE ? null : gfxBytes(rom, n)?.data ?? null);
+    if (!data) return;
+    const at = chars + pictureTile(k, 0) * 32;
+    for (let i = 0; i < SLOT_BYTES; i++) vram[(at + i) & 0xffff] = data[i] ?? 0; // (past VRAM's end: at its start)
+  });
+  pic.palette.forEach((c, i) => { s.cgram[i * 2] = c & 0xff; s.cgram[i * 2 + 1] = (c >> 8) & 0x7f; });
+  s.wram[RAM.backdrop] = pic.palette[0] & 0xff;
+  s.wram[RAM.backdrop + 1] = (pic.palette[0] >> 8) & 0x7f;
+  regs[0x2c] = pic.logo ? regs[0x2c] | TM_OBJ : regs[0x2c] & ~TM_OBJ;
+  return true;
 }

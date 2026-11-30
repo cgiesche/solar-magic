@@ -20,7 +20,7 @@ import { gameScreenKind, screenPicture, type ReachedScreen, type ScreenPicture }
 import { presentsLogo, sharing, moveLogoObj, objProps, propsByte, fileTileOf, tileNumberOf, writePresentsValue, PresentsPlay,
   type PresentsLogo, type PresentsValue, type LogoObj, type LogoMove, type ObjProps } from '../core/presents.ts';
 import { cgramToRGBA } from '../core/gfx.ts';
-import { htmlOf } from './gfx/palettetab.ts';
+import { htmlOf } from './coloredit.ts';
 import { fillPixels, previewSheet, hidePickerPreview } from './pickerview.ts';
 import { AntsOverlay, type AntsMark } from './ants.ts';
 import { MARK } from './marks.ts';

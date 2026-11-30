@@ -195,6 +195,7 @@ const TESTS: readonly string[] = [
   'tools/testmenutext.ts',
   'tools/testpresents.ts',
   'tools/testpresentspicture.ts',
+  'tools/testpresentsedit.ts',
   'tools/testgamestart.ts',
   'tools/testpoweron.ts',
   'tools/testsavescheme.ts',
