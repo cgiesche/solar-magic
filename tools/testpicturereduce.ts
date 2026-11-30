@@ -287,12 +287,15 @@ function within(r: Reduced, what: string): Uint16Array {
     for (const dither of ['ordered', 'diffusion'] as const) {
       const t0 = performance.now(), r = reducePicture(rgba, { reserved: RESERVED, back: 0, dither }), ms = performance.now() - t0;
       const out = within(r, `${name}, ${dither}`), e = afar(rgba, out);
-      check(r.dither === dither && same(r.palette, none.palette) && Array.from(r.tilemap).every((w, t) => ((w >> WORD.paletteShift) & 7) === ((none.tilemap[t] >> WORD.paletteShift) & 7)), `${name}, ${dither}: the palettes and each tile's palette are the ones without`);
+      // (#586) the palettes are made for the dithering – other ones than without –, the same for both ditherings
+      const other = reducePicture(rgba, { reserved: RESERVED, back: 0, dither: dither === 'ordered' ? 'diffusion' : 'ordered' });
+      check(r.dither === dither && same(r.palette, other.palette) && Array.from(r.tilemap).every((w, t) => ((w >> WORD.paletteShift) & 7) === ((other.tilemap[t] >> WORD.paletteShift) & 7)) && !same(r.palette, none.palette), `${name}, ${dither}: the palettes and each tile's palette are made for dithering – the same for both ditherings, not the undithered image's`);
       check(e < e0, `${name}, ${dither}: nearer to the image seen from afar – a channel ${e.toFixed(3)} of 31 off instead of ${e0.toFixed(3)}`);
       check(r.counts.tiles >= none.counts.tiles && r.counts.tiles <= CELLS, `${name}, ${dither}: ${r.counts.tiles} tiles instead of ${none.counts.tiles}, in ${r.counts.files} files`);
       const again = reducePicture(rgba, { reserved: RESERVED, back: 0, dither });
       check(same(again.palette, r.palette) && same(again.tiles, r.tiles) && same(again.tilemap, r.tilemap), `${name}, ${dither}: the same result twice (${Math.round(ms)} ms)`);
-      if (name === 'a sky') check(e < e0 * 0.75, `a sky, ${dither}: by a quarter and more`);
+      // (with the palettes of the undithered image it was 0.69 of it ordered and 0.67 diffused)
+      if (name === 'a sky') check(e < e0 * (dither === 'ordered' ? 0.68 : 0.62), `a sky, ${dither}: by a third and more (${(e / e0).toFixed(2)} of it)`);
     }
   }
   // an image that fits with colours of 15 bits only – pixel art – is not touched, whatever is asked: there is nothing

@@ -14,12 +14,17 @@
 // - An image that fits is taken as it is, pixel for pixel. Whether it fits is tried by packing the tiles' colour sets
 //   into the palettes, largest first, each into the palette it adds the fewest colours to. (Packing sets is a hard
 //   problem: an image made to fit only one way may not be found to fit, and is reduced like one that does not.)
-// - An image that does not fit: the tiles are grouped into as many palettes as there are – the group with the largest
-//   error split in two, until there are 8 (as Linde, Buzo and Gray's vector quantiser grows its codebook), then each
+// - An image that does not fit: the tiles are grouped into as many palettes as there are – the group that loses most
+//   split in two, until there are 8 (as Linde, Buzo and Gray's vector quantiser grows its codebook), then each
 //   tile to the palette that shows it best and each palette made anew from its tiles (Lloyd's iteration, k-means) –
 //   and a palette is its tiles' colours cut to 15 by median cut (Heckbert), the result's colours moved to the mean of
 //   the colours they stand for (k-means again). A palette whose tiles have no more colours than it holds keeps them
 //   as they are: the image's parts that fit stay as they were.
+//   Where the image is to be dithered, a tile loses in a palette only what cannot be mixed from it either (lostMixed):
+//   the tiles are grouped for the dithering – a smooth area whose colours a palette can mix is at home there, and
+//   the palettes are split where tiles cannot be mixed (#586). So a dithered image's palettes are other ones than
+//   the undithered image's; both ditherings have the same. (The group split is the one that loses most with every
+//   tile's loss squared: a few tiles that lose much count for more than many that lose a little.)
 // - `dither`: how a pixel of such an image takes a colour of its tile's palette. 'none': the nearest to its colour of
 //   15 bits. 'ordered': the nearest or another one near it on the colour's other side, by a threshold from Bayer's
 //   matrix of 8×8 – the two mixed in a fixed pattern, as the colour lies between them. 'diffusion': the nearest to
@@ -184,19 +189,28 @@ function pack(sets: number[][], caps: number[]): { palettes: number[][]; of: Map
 }
 
 // ---- the image that does not fit: the tiles grouped into the palettes ----
-function group(hists: Hist[], caps: number[], back: number): { palettes: number[][]; of: number[] } {
+function group(hists: Hist[], caps: number[], back: number, mix: boolean): { palettes: number[][]; of: number[] } {
   const n = hists.length, of = new Array<number>(n).fill(0), palettes: number[][] = caps.map(() => []);
+  // what each colour loses in each palette, once found (-1: not yet): a tile's colours are its neighbours' too, and
+  // most palettes are the same again when they are made anew
+  const lostIn = caps.map(() => new Float64Array(0x8000).fill(-1));
   // the palette of group g: its tiles' colours, cut to what it holds
   const make = (g: number): void => {
     const sum = new Map<number, number>();
     hists.forEach((hist, t) => { if (of[t] === g) for (const [c, k] of hist) sum.set(c, (sum.get(c) ?? 0) + k); });
-    palettes[g] = cutColours([...sum].sort((a, b) => a[0] - b[0]), caps[g], back);
+    const pal = cutColours([...sum].sort((a, b) => a[0] - b[0]), caps[g], back);
+    if (pal.length !== palettes[g].length || pal.some((c, i) => c !== palettes[g][i])) lostIn[g].fill(-1);
+    palettes[g] = pal;
   };
-  // what tile t loses shown in palette g
+  // what tile t loses shown in palette g (`mix`: dithered – what cannot be mixed from the palette either)
   const error = (t: number, g: number): number => {
-    const pal = [back, ...palettes[g]];
-    let e = 0;
-    for (const [c, k] of hists[t]) e += k * dist(c, nearest(c, pal));
+    const known = lostIn[g];
+    let e = 0, pal: number[] | null = null;
+    for (const [c, k] of hists[t]) {
+      let l = known[c];
+      if (l < 0) { pal ??= [back, ...palettes[g]]; l = known[c] = mix ? lostMixed(c, pal) : dist(c, nearest(c, pal)); }
+      e += k * l;
+    }
     return e;
   };
   // every tile to the palette that shows it best (the one it is in where another is no better), the palettes made anew
@@ -214,19 +228,20 @@ function group(hists: Hist[], caps: number[], back: number): { palettes: number[
   };
   make(0);
   for (let groups = 1; groups < caps.length; groups++) {
-    // the group that loses most, of those with two tiles that lose
+    // the group that loses most, of those with two tiles that lose – a tile's loss counted squared: a few tiles that
+    // lose much (a small bright area among many tiles that lose little) are seen more than the sum says
     const errs = hists.map((_, t) => error(t, of[t]));
     let pick = -1, worst = 0;
     for (let g = 0; g < groups; g++) {
       let sum = 0, losing = 0;
-      for (let t = 0; t < n; t++) if (of[t] === g && errs[t] > 0) { sum += errs[t]; losing++; }
+      for (let t = 0; t < n; t++) if (of[t] === g && errs[t] > 0) { sum += errs[t] * errs[t]; losing++; }
       const members = of.filter((x) => x === g).length;
       if (members > 1 && losing > 0 && sum > worst) { worst = sum; pick = g; }
     }
     if (pick < 0) break;
     // its tiles that lose more than the group's mean begin the new one (at least one tile, and one stays)
     const members = of.flatMap((g, t) => (g === pick ? [t] : [])).sort((a, b) => errs[b] - errs[a] || a - b);
-    const meanErr = worst / members.length;
+    const meanErr = members.reduce((a, t) => a + errs[t], 0) / members.length;
     let move = members.filter((t) => errs[t] > meanErr).length;
     move = Math.max(1, Math.min(members.length - 1, move));
     for (let i = 0; i < move; i++) of[members[i]] = groups;
@@ -283,6 +298,26 @@ function ordered(r: number, g: number, b: number, x: number, y: number, pal: num
   }
   return share * 64 > BAYER[(y & 7) * 8 + (x & 7)] + 0.5 ? m : a;
 }
+// What a colour loses in a palette whose colours are mixed for it, as both ditherings do: how far it is from the
+// nearest mixture of its nearest colour with another one near that (MIX_FAR) – from the line between the two, where
+// it lies between them. A colour that can be mixed loses nothing; one with no near colour on its other side loses
+// what it loses undithered. (Mixtures of three are not counted: error diffusion makes them, the pattern does not.)
+function lostMixed(c: number, pal: number[]): number {
+  const a = nearest(c, pal), alone = dist(c, a);
+  if (!alone) return 0;
+  const ar = a & 31, ag = (a >> 5) & 31, ab = (a >> 10) & 31, dr = (c & 31) - ar, dg = ((c >> 5) & 31) - ag, db = ((c >> 10) & 31) - ab;
+  let best = alone;
+  for (const p of pal) {
+    if (p === a) continue;
+    const pr = (p & 31) - ar, pg = ((p >> 5) & 31) - ag, pb = ((p >> 10) & 31) - ab, far = 3 * pr * pr + 4 * pg * pg + 2 * pb * pb;
+    if (far > MIX_FAR) continue;
+    const part = (3 * dr * pr + 4 * dg * pg + 2 * db * pb) / far;
+    if (part <= 0) continue;
+    const left = alone - part * part * far;
+    if (left < best) best = left;
+  }
+  return Math.max(0, best);
+}
 // Error diffusion: the most of what a pixel lost that is passed on, per channel (of 31). A tile's palette may have
 // nothing near a colour, and what such a pixel loses would run on into the tiles beside it.
 const DIFFUSE_MOST = 4;
@@ -337,7 +372,7 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
   const sets = hists.map((hist) => hist.map(([c]) => c));
   const packed = pack(sets, caps);
   let palettes: number[][], of: number[];
-  if (packed) { palettes = packed.palettes; of = sets.map((s) => packed.of.get(s.join(','))!); } else ({ palettes, of } = group(hists, caps, back));
+  if (packed) { palettes = packed.palettes; of = sets.map((s) => packed.of.get(s.join(','))!); } else ({ palettes, of } = group(hists, caps, back, (opts.dither ?? 'none') !== 'none'));
   // (a tile of the back area colour alone: the first palette's)
   hists.forEach((hist, t) => { if (!hist.length) of[t] = 0; });
 
