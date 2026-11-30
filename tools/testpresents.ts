@@ -6,7 +6,7 @@
 import { Rom, snesToPc } from '../src/core/rom.ts';
 import { LevelEmulator } from '../src/core/levelemu.ts';
 import { reachScreens, gameScreens } from '../src/core/pregame.ts';
-import { learnPresents, presentsLogo, writePresentsValue, sharedFields, sharing, moveLogoObj, objProps, propsByte, fileTileOf, tileNumberOf, PresentsPlay } from '../src/core/presents.ts';
+import { learnPresents, presentsLogo, writePresentsValue, sharing, moveLogoObj, objProps, propsByte, fileTileOf, tileNumberOf, PresentsPlay } from '../src/core/presents.ts';
 import { readGfx } from '../src/core/gfxfiles.ts';
 import { editorImage } from './fixture.ts';
 
@@ -25,7 +25,7 @@ const hex = (n: number) => n.toString(16);
   check(same(logo.objs.map((o) => o.tile.value), [2, 4, 6, 8]) && same(logo.objs.map((o) => o.tile.at), [0, 1, 2, 3].map((i) => snesToPc(0x00938d) + i)), 'their tiles, read from $00938D');
   check(logo.objs.every((o) => o.y.value === 0x70 && o.y.at === snesToPc(0x0093a5)), 'their Y position, one byte at $0093A5');
   check(logo.objs.every((o) => o.props.value === 0x30 && o.props.at === snesToPc(0x0093b0)), 'their properties, one byte at $0093B0');
-  check(sharedFields(logo.objs, (o) => o.y).length === 1 && sharedFields(logo.objs, (o) => o.x).length === 4 && same(sharedFields(logo.objs, (o) => o.y)[0].objs, [1, 2, 3, 4]), 'Y is one field of all four, X one of each');
+  check(logo.objs.every((_, k) => same(sharing(logo.objs, k, (o) => o.y), [0, 1, 2, 3]) && same(sharing(logo.objs, k, (o) => o.x), [k])), 'Y is one field of all four, X one of each');
   check(logo.time?.value === 0x40 && logo.time.at === snesToPc(0x0093c6), `the time: $40 frames, read from $0093C6 (${logo.time ? `${hex(logo.time.value)} at pc ${hex(logo.time.at)}` : 'none'})`);
   console.log(`  (colours: ${logo.colours.map((c) => `${hex(c.index)}=${hex(c.value)}@${c.at < 0 ? '-' : hex(c.at)}`).join(' ')})`);
   // (the ROM map's colours at $00B280 are palette 8's colours 2–7; the logo's pixels use colour 1 only – the white the

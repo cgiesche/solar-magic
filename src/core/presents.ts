@@ -185,16 +185,6 @@ export function writePresentsValue(rom: Rom, v: PresentsValue, value: number, by
   rom.writeAt(v.at, bytes === 1 ? Uint8Array.from([value]) : Uint8Array.from([value & 0xff, value >> 8]));
 }
 
-// the fields several OBJ read from one ROM byte counted once: each with the OBJ (their numbers from 1) that show it
-export function sharedFields(objs: LogoObj[], of: (o: LogoObj) => PresentsValue): { field: PresentsValue; objs: number[] }[] {
-  const out: { field: PresentsValue; objs: number[] }[] = [];
-  objs.forEach((o, k) => {
-    const f = of(o), had = f.at >= 0 ? out.find((x) => x.field.at === f.at) : undefined;
-    if (had) had.objs.push(k + 1); else out.push({ field: f, objs: [k + 1] });
-  });
-  return out;
-}
-
 // ---- what the page does with the fields ----
 
 // An OBJ's properties (YXPPCCCT) as their parts, and back.

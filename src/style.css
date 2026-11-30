@@ -394,6 +394,10 @@ label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .game-num { width: 5em; }
 .game-colour { width: 3em; padding: 0; flex-shrink: 0; }
 .game-field-note { min-width: 0; }
+/* Nintendo Presents' page (presentspage.ts): the picture's tiles are dragged; the sprite palettes a row each */
+.game-canvas.presents-canvas { cursor: default; }
+canvas.presents-palettes { width: 100%; height: auto; aspect-ratio: 3 / 1; }
+.presents-side .game-field label.row { width: auto; color: inherit; }
 .game-play-saves { display: inline-flex; align-items: center; gap: 4px; }
 .game-start-message { font-family: var(--font-mono, monospace); white-space: pre; overflow-x: auto; }
 .game-mark { display: inline-block; width: 0.8em; height: 0.8em; border: 2px solid; margin-right: 6px; vertical-align: -0.1em; }
