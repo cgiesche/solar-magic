@@ -32,7 +32,7 @@ import { bgTileAddr } from '../src/core/bgmap16.ts';
 import { FG_PALS, BACK_AREA, SHARED_PALETTES, SHARED_PAL_SIZE } from '../src/core/sharedpal.ts';
 import { setCustomPalette } from '../src/core/patches.ts';
 import { captureSprites, captureSpriteAt, spriteSetJob, spriteSetParts, spriteLoad, spriteLoads, type SpriteLevel } from '../src/core/spritegfx.ts';
-import { storeKey, bytePages, type CacheEntry } from '../src/core/romdeps.ts';
+import { storeKey, bytePages, PAGE_SHIFT, type CacheEntry } from '../src/core/romdeps.ts';
 import { loadAsar } from '../src/core/asar.ts';
 import { savePixiProject, parsePixiList, type PixiProject } from '../src/core/pixi.ts';
 import { LevelUses, levelUsesJob, levelTilesKey, levelTilesAll, levelOverride } from '../src/core/levelusage.ts';
@@ -531,7 +531,8 @@ for (const changeRead of [false, true]) {
       const out: ProbeReply[] = [];
       while (h.pending) { const d = h.next(); if (d) out.push(d); }
       const done = out.find((d) => d.type === 'learned');
-      return { result: done?.type === 'learned' ? JSON.stringify(done.result) : '', parts: out.flatMap((d) => ('put' in d ? d.put : [])).map(([k]) => k.split('#')[0]).filter((k) => k.startsWith('spr/')) };
+      const put = out.flatMap((d) => ('put' in d ? d.put : [])).map(([k, e]) => [k.split('#')[0], e] as const).filter(([k]) => k.startsWith('spr/'));
+      return { result: done?.type === 'learned' ? JSON.stringify(done.result) : '', parts: put.map(([k]) => k), put };
     };
     const first = run(), before = r.data.slice();
     change(r);
@@ -547,7 +548,12 @@ for (const changeRead of [false, true]) {
     const again = run();
     const on = new LevelEmulator(new Rom(r.data.slice()));
     const whole = JSON.stringify([...spriteLoads(nums).values()].flatMap((l) => [...captureSprites(on, level, l)]));
-    return { first: first.parts, again: again.parts, same: again.result === whole };
+    // (read: the parts of the first capture that read a byte the change changed, by what they recorded – a page read,
+    // or the byte itself in a page recorded by byte)
+    const differs = (i: number) => (r.data[i] ?? -1) !== (before[i] ?? -1), size = Math.max(r.size, before.length);
+    const pageDiffers = (pg: number) => { for (let i = pg << PAGE_SHIFT; i < Math.min(size, (pg + 1) << PAGE_SHIFT); i++) if (differs(i)) return true; return false; };
+    const read = first.put.filter(([, e]) => e.deps.pages.some(pageDiffers) || e.deps.bytes.some(differs)).map(([k]) => k);
+    return { first: first.parts, again: again.parts, same: again.result === whole, read };
   };
   const flip = (o: number) => (r: Rom) => r.writeAt(o, Uint8Array.of(r.data[o] ^ 0x01));
   const tablePages = (r: Rom) => { const e = new LevelEmulator(r); e.boot(); return bytePages(r); };
@@ -584,14 +590,19 @@ for (const changeRead of [false, true]) {
     `PIXI: a tweaker of custom sprite 20 changed: only its load captured again (${p.again.join()}), the images as a capture of the whole set`);
 
   // inserted again with more code in sprite 20: its code changed (where the editor places it – today in its old place,
-  // its INIT/MAIN pointers as they were), a sprite whose pointers changed counts as changed too; the runtime and the
-  // game's sprites stay
+  // its INIT/MAIN pointers as they were), a sprite whose pointers changed counts as changed too. Reads are kept by ROM
+  // page (romdeps.ts): the load of another sprite is captured again as well where a page it read changed – its code
+  // or a routine it calls sharing a page of 256 bytes with sprite 20's code –, which is as it should be and depends
+  // only on where the free space puts PIXI's blocks (#582). So for any layout: sprite 20's load and those of the
+  // sprites that moved are captured again, and besides them exactly the loads that read a page the insert changed
   const moved = (r: Rom) => [0x10, 0x20].filter((n) => { const o = rowB - (0x20 - n) * 16 + 8; return r.data.subarray(o, o + 6).some((b, i) => b !== pr.data[o + i]); });
   let movedNow: number[] = [];
   const re = recaptured(new Rom(pr.data.slice()), pnums, (r) => { savePixiProject(r, project('  NOP #8\n')); movedNow = moved(r); });
-  const changedNow = [...new Set([...movedNow, 0x20])].sort((x, y) => x - y);
-  check(re.again.join() === changedNow.map((n) => `spr/${spriteLoad(0x200 | n).toString(16)}`).join() && re.same,
-    `PIXI inserted again, sprite 20's code changed${movedNow.length ? `, sprites ${movedNow.map((n) => n.toString(16)).join()} moved` : ''}: only their loads captured again (${re.again.join()}), the images as a capture of the whole set`);
+  const part = (n: number) => `spr/${spriteLoad(n).toString(16)}`, sorted = (a: string[]) => [...new Set(a)].sort().join();
+  const changedNow = [...new Set([...movedNow, 0x20])].map((n) => part(0x200 | n));
+  const beside = re.again.filter((k) => !changedNow.includes(k));
+  check(changedNow.every((k) => re.again.includes(k)) && sorted(re.again) === sorted(re.read) && re.again.length === new Set(re.again).size && re.same,
+    `PIXI inserted again, sprite 20's code changed${movedNow.length ? `, sprites ${movedNow.map((n) => n.toString(16)).join()} moved` : ''}: their loads captured again${beside.length ? ` and those that read a page it changed (${beside.join()})` : ', no other'} (${re.again.join()}; read what changed: ${sorted(re.read)}), the images as a capture of the whole set`);
 }
 
 // the levels' uses, the sprite memory check and the animated tiles and colors (learn jobs, #177): results and entries
