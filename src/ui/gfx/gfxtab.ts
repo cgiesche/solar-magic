@@ -18,6 +18,9 @@ const SHEET_FIT = 3; // largest zoom the sheet is fitted to
 const PANE_MAX = 8; // tiles the pixel editor shows at most each way when picked on the sheet
 const PANE_ZOOM_MAX = 48;
 const NEW_FILE = -2, IMPORT_FILE = -3; // gallery picks besides a file number (-1: default)
+// a file marked "unused", and removing one: what the editor knows of a file's users, and what not (core/gfxusers.ts)
+const UNUSED_TITLE = 'In the ROM, and nothing the editor knows of uses it: no level\'s or submap\'s graphics slot, no package, not Nintendo Presents\' picture. Code that loads a file by its number can\'t be seen.';
+const REMOVE_TITLE = 'Takes this file out of the ROM (asks first; Ctrl+Z brings it back). Offered because nothing is known to use it.';
 const ORDER: BinPlanItem['status'][] = ['new', 'replace', 'skip', 'unchanged']; // rows of a bulk import's preview
 import { cgramToRGBA } from '../../core/gfx.ts';
 import { hex } from '../../core/names.ts';
@@ -39,7 +42,9 @@ import { PixelSheet, type Rect, type Change, type Pixels } from '../../core/pixe
 import { readGfx, writeGfx, hasGfx, gfxBytes, createGfx, importGfxFile, ANIM_FILE, type GfxFile } from '../../core/gfxfiles.ts';
 import { openHeaderDialog } from '../headerdialog.ts';
 import { animsAt, animLinks } from './animtab.ts';
-import { gfxUsage, unusedExGfx, savedHeader, slotMove, type GfxUser } from '../../core/levelusage.ts';
+import { savedHeader, slotMove } from '../../core/levelusage.ts';
+import { gfxUsers, usersOf, hasUsers, userWords, usersLine, unusedGfx, ownGfxFile, removeUnusedGfx, type GfxUsers } from '../../core/gfxusers.ts';
+import { usedInList } from '../usedin.ts';
 import { layerSlots, slotOfTile, type GfxSlot as Slot } from '../../core/gfxslots.ts';
 import type { GfxTarget } from './target.ts';
 import { slotRemapLine } from '../../core/remap.ts';
@@ -371,10 +376,11 @@ export class GfxTab implements WsPanel {
     } catch { /* broken file */ }
   }
 
-  // which levels use which file, in which slots (defaults included; the open level as edited)
-  private usage(): Map<number, GfxUser[]> {
+  // who uses which file (core/gfxusers.ts: the levels' and submaps' slots, the packages, Nintendo Presents' picture;
+  // the open level as edited)
+  private usage(): Map<number, GfxUsers> {
     const app = this.app;
-    return gfxUsage(app.rom, app.usedLevels(), (n) => (n === app.level.number ? app.level.header : savedHeader(app.rom, n)));
+    return gfxUsers(app.rom, (n) => (n === app.level.number ? app.level.header : savedHeader(app.rom, n)));
   }
 
   private async swap(s: Slot): Promise<void> {
@@ -394,9 +400,7 @@ export class GfxTab implements WsPanel {
       if (!hasGfx(app.rom, i)) continue;
       // layer 3: only 2bpp graphics files for LG, only uncompressed tilemap files for LT3
       if ((s.kind === 'lg' || s.kind === 'lt3') && !fitsLayer3Slot(app.rom, s.name, i)) continue;
-      const users = usage.get(i) ?? [];
-      choices.push({ code: i, active: s.custom && s.file === i, label: gfxName(i), draw: (c) => this.thumb(c, i, row, 128, 32),
-        sub: users.length ? `${users.length} Level${users.length > 1 ? 's' : ''}: ${users.slice(0, 4).map((u) => hex(u.level, 3)).join(' ')}${users.length > 4 ? ' …' : ''}` : 'unused' });
+      choices.push({ code: i, active: s.custom && s.file === i, label: gfxName(i), draw: (c) => this.thumb(c, i, row, 128, 32), sub: usersLine(usersOf(usage, i)) });
     }
     const pick = await chooseFromGallery(`${s.name} of ${this.owner()}: choose graphics`, choices);
     if (pick === null) return;
@@ -422,7 +426,8 @@ export class GfxTab implements WsPanel {
   // Map16 tiles made for another slot than their file is in now (core: slotMove): offers to remap the
   // tiles 200-FFF that draw from the old slot
   private async offerRemap(s: Slot, before: Slot[]): Promise<void> {
-    const m = slotMove(before, this.gfxSlots(), s.name, this.usage(), this.app.level.number);
+    const usage = this.usage();
+    const m = slotMove(before, this.gfxSlots(), s.name, (file) => usersOf(usage, file).levels, this.app.level.number);
     if (!m) return;
     const { file, from, to } = m;
     const span = (x: Slot) => `${x.name} (${hex(x.first, 3)}–${hex(x.first + 0x7f, 3)})`;
@@ -440,7 +445,7 @@ export class GfxTab implements WsPanel {
     const app = this.app;
     clear(this.list);
     const used = new Map(this.gfxSlots().filter((s) => s.file !== 0xff).map((s) => [s.file, s.name] as [number, string]));
-    const unused = new Set(unusedExGfx(app.rom, app.usedLevels(), this.usage()));
+    const unused = new Set(unusedGfx(app.rom, this.usage()));
     const label = gfxLabels(app.rom);
     // by range: the game's files, ExGFX, files kept "as is" (Lunar Magic's E00-FFF)
     const groups: [number, number, string, string][] = [
@@ -473,7 +478,7 @@ export class GfxTab implements WsPanel {
       onclick: () => this.select(i),
       oncontextmenu: (e: MouseEvent) => this.fileMenu(e, i, exists),
     }, gfxName(i), name ? h('span', { class: 'lname gt-name', title: name }, name) : '', slot ? h('span', { class: 'gt-used' }, slot) : '',
-      unused ? h('span', { class: 'gt-unused', title: 'Inserted, but in no level\'s graphics slots' }, 'unused') : '');
+      unused ? h('span', { class: 'gt-unused', title: UNUSED_TITLE }, 'unused') : '');
   }
 
   // ExAnimation sources (Lunar Magic's ExGFX 60-63)
@@ -638,6 +643,7 @@ export class GfxTab implements WsPanel {
       used.length ? h('div', { class: 'hint' }, `In the level as ${used.join(', ')}`) : h('div', { class: 'hint' }, 'Not used by the current level'),
       f.num >= VANILLA_GFX && f.num < ANIM_FILE && !f.empty ? this.nameField(f.num) : '',
       f.num < ANIM_FILE && !f.empty ? this.assignMenu(f.num, used.length > 0) : '',
+      ...(f.num < ANIM_FILE && !f.empty ? this.usersUi(f.num) : []),
       f.raw || f.empty ? '' : h('div', { class: 'prop' }, h('label', { title: 'How the file is read; drawing saves it in this format' }, 'Read as'),
         h('span', { class: 'btn-group' }, [2, 3, 4].map((b) => h('button', { class: f.bpp === b ? 'active' : '', title: b === f.auto ? 'Detected format' : 'Only choose if the graphics look wrong', onclick: () => { this.bppOverride = b === f.auto ? null : b; this.reload(); } }, `${b}bpp`)))),
       !f.raw && !f.empty && f.bpp !== f.auto ? h('div', { class: 'warn-box' }, `Detected: ${f.auto}bpp. Drawing here saves the file as ${f.bpp}bpp – the game then reads it that way.`) : '',
@@ -689,6 +695,37 @@ export class GfxTab implements WsPanel {
     }
     return items;
   }
+  // Who uses the file (core/gfxusers.ts), below its properties: the levels as a folded list (ADR 0015: reference stays
+  // out of the way until asked), the other users in a line; for a file of the ROM's own that nothing is known to use,
+  // the way to remove it (#584).
+  private usersUi(num: number): (HTMLElement | string)[] {
+    const app = this.app, u = usersOf(this.usage(), num);
+    const others = userWords({ ...u, levels: [] });
+    return [
+      usedInList(app, 'Used in levels', u.levels.map((x) => ({ level: x.level, text: x.slots.join(', ') })), 0, 'In no level\'s graphics slots.', undefined, true),
+      others.length ? h('div', { class: 'hint' }, `${u.levels.length ? 'Also used by' : 'Used by'} ${others.join(', ')}.`) : '',
+      ownGfxFile(app.rom, num) && !hasUsers(u)
+        ? h('div', { class: 'row' }, h('span', { class: 'hint', title: UNUSED_TITLE }, 'No known user.'), h('button', { title: REMOVE_TITLE, onclick: () => void this.removeFile(num) }, 'Remove file …'))
+        : '',
+    ];
+  }
+
+  // A file nothing is known to use taken out of the ROM (core/gfxusers.ts removeUnusedGfx): asked first, with what
+  // the editor can't see; one ROM edit.
+  private async removeFile(num: number): Promise<void> {
+    const app = this.app, name = gfxName(num), words = userWords(usersOf(this.usage(), num));
+    if (words.length) { toast(`${name} is used by ${words.join(', ')}: not removed`, 'error'); return; }
+    const pick = await choose(`Remove ${name}?`, h('div', { style: 'max-width:460px' },
+      h('p', null, `Nothing the editor knows of uses ${name}: no level's or submap's graphics slot, no package, not Nintendo Presents' picture. The file is taken out of the ROM, and its number is free again.`),
+      h('p', { class: 'hint' }, 'Code that loads a graphics file by its number – a patch, a custom sprite – can\'t be seen here: keep the file if something of the kind uses it. Ctrl+Z brings it back.')),
+      [{ label: 'Cancel' }, { label: 'Remove', primary: true, danger: true }]);
+    if (pick !== 1) return;
+    this.dropFloat();
+    try { app.romEdit(`${name} removed`, () => removeUnusedGfx(app.rom, num)); } catch (e) { toast(String(e instanceof Error ? e.message : e), 'error'); return; }
+    this.reload();
+    toast(`${name} removed from the ROM (Ctrl+Z brings it back)`);
+  }
+
   // a file's context menu (#480): the file opened, then where to use it and its exports
   private fileMenu(e: MouseEvent, i: number, exists: boolean): void {
     e.preventDefault();
@@ -699,7 +736,14 @@ export class GfxTab implements WsPanel {
         { label: 'Export (.bin)', title: 'File as Lunar Magic extracts it', onClick: () => void this.exportBin() }] : []),
       { label: 'Import (.png) …', onClick: () => void this.importPng() },
       { label: 'Import (.bin) …', onClick: () => void this.importBin() },
+      ...(exists && ownGfxFile(this.app.rom, i) ? ['sep' as const, this.removeItem(i)] : []),
     ]);
+  }
+  // "Remove file …" of a file's menu: only for a file nothing is known to use (else it says who does)
+  private removeItem(num: number): MenuItem {
+    const words = userWords(usersOf(this.usage(), num));
+    return { label: 'Remove file …', title: words.length ? `Used by ${words.slice(0, 6).join(', ')}${words.length > 6 ? ' …' : ''}: taken out of there first, it can be removed` : REMOVE_TITLE,
+      disabled: () => words.length > 0, onClick: () => void this.removeFile(num) };
   }
 
   // Map16 tiles that use the focused 8x8 tile (when the file is in one of the level's layer slots)

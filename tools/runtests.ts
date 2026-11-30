@@ -72,6 +72,7 @@ const TESTS: readonly string[] = [
   'tools/testbgpack.ts',
   'tools/testlevelgfx.ts',
   'tools/testgfxslots.ts',
+  'tools/testgfxusers.ts',
   'tools/testthumbs.ts',
   'tools/testprefabs.ts',
   'tools/testprefabcost.ts',

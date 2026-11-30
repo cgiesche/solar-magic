@@ -78,7 +78,7 @@ _Avoid_: stamp, duplicate (Ctrl+D)
 **Placement preview**: translucent preview of what a right click would place. Off by default: something drawn at the mouse feels like dragging.
 _Avoid_: ghost, cursor image
 
-**Graphics file**: files 000–FFF (GFX 00–31 and ExGFX) or an Anim graphic, all through one interface (core/gfxfiles.ts).
+**Graphics file**: files 000–FFF (GFX 00–31 and ExGFX) or an Anim graphic, all through one interface (core/gfxfiles.ts). Its **known users** are where its number is stored as data – a level's or submap's graphics slot, a package's files, a slot of Nintendo Presents' picture (core/gfxusers.ts); code loading a file by its number isn't seen, so a file without one is "not known to be used" and removed only when the user says so.
 _Avoid_: ExGFX (for all), GFX entry
 
 **Graphics slot**: a level's (or submap's) place for a graphics file: FG1–3, BG1, SP1–4, BG2/3, LG1–4, LT3. FF = default.

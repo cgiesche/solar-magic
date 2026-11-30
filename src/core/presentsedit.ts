@@ -14,12 +14,9 @@ import { holds, type RomReads } from './romdeps.ts';
 import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
   PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS, SLOT_TILES, type PresentsPicture } from './presentspicture.ts';
 import { reducedFiles, WORD, type Reduced } from './picturereduce.ts';
-import { GFX_NONE, VANILLA_GFX, SUBMAPS, LEVEL_GFX_ENTRIES, freeGfx } from './patches.ts';
-import { importGfxFile, removeGfx } from './gfxfiles.ts';
-import { gfxUserName, setGfxNames } from './gfxnames.ts';
-import { gfxUsage } from './levelusage.ts';
-import { submapSlots } from './submapgfx.ts';
-import { listPackages } from './pkgreg.ts';
+import { GFX_NONE, VANILLA_GFX, freeGfx } from './patches.ts';
+import { importGfxFile } from './gfxfiles.ts';
+import { gfxUsers, usersOf, userWords, removeGfxFiles } from './gfxusers.ts';
 
 const W = 256, H = 224;
 
@@ -141,20 +138,12 @@ export function changePicture(rom: Rom, change: (pic: PresentsPicture) => void):
 }
 
 // ---- the graphics files a picture leaves ----
-// What else the editor knows to use graphics file `num`, in words: the levels and the submaps with it in a graphics
-// slot, the package that brought it. (Not all there is: code that loads a file by its number – a patch's, a
-// sprite's – is not looked into. So a file without a user here is removed only where the page said so, in a ROM
-// edit that undo takes back – pictureFilesLeft.)
-export function pictureFileUsers(rom: Rom, num: number): string[] {
-  const hex = (n: number, d: number) => n.toString(16).toUpperCase().padStart(d, '0');
-  const levels = gfxUsage(rom, Array.from({ length: LEVEL_GFX_ENTRIES }, (_, n) => n)).get(num) ?? [];
-  const out = levels.map((u) => `level ${hex(u.level, 3)} (${u.slots.join(', ')})`);
-  for (let map = 0; map < SUBMAPS; map++) {
-    const slots = submapSlots(rom, map).filter((x) => x.file === num).map((x) => x.name);
-    if (slots.length) out.push(`submap ${map} (${slots.join(', ')})`);
-  }
-  for (const p of listPackages(rom)) if (p.gfx.includes(num)) out.push(`the package “${p.name}”`);
-  return out;
+// What else the editor knows to use graphics file `num`, in words: its known users (gfxusers.ts – the levels and the
+// submaps with it in a graphics slot, the package that brought it) but for the picture itself. (Not all there is: code
+// that loads a file by its number is not looked into. So a file without a user here is removed only where the page
+// said so, in a ROM edit that undo takes back – pictureFilesLeft.)
+export function pictureFileUsers(rom: Rom, num: number, users = gfxUsers(rom)): string[] {
+  return userWords(usersOf(users, num), { picture: true });
 }
 
 // The graphics files the ROM's picture has in its slots that another picture would leave behind – one that keeps the
@@ -162,21 +151,17 @@ export function pictureFileUsers(rom: Rom, num: number): string[] {
 // never among them), and `used`, the others with their users.
 export interface PictureFilesLeft { free: number[]; used: { file: number; users: string[] }[] }
 export function pictureFilesLeft(rom: Rom, keep: number[] = []): PictureFilesLeft {
-  const left: PictureFilesLeft = { free: [], used: [] };
+  const left: PictureFilesLeft = { free: [], used: [] }, all = gfxUsers(rom);
   for (const file of pictureFiles(rom)) {
     if (keep.includes(file)) continue;
-    const users = pictureFileUsers(rom, file);
+    const users = pictureFileUsers(rom, file, all);
     if (file < VANILLA_GFX) users.unshift('the game');
     if (users.length) left.used.push({ file, users }); else left.free.push(file);
   }
   return left;
 }
 // The files removed from the ROM (with the names the user gave them), their places and numbers free.
-export function removePictureFiles(rom: Rom, files: number[]): void {
-  const named = files.filter((n) => gfxUserName(rom, n) !== null);
-  if (named.length) setGfxNames(rom, new Map(named.map((n) => [n, null])));
-  for (const n of files) removeGfx(rom, n);
-}
+export const removePictureFiles = removeGfxFiles;
 
 // The picture made the game's logo again (presentspicture.ts resetPicture), for one ROM edit; with `remove`, the
 // graphics files the picture had that nothing else is known to use are removed in it (`removed`; pictureFilesLeft –
