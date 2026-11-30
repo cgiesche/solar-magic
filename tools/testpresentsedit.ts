@@ -6,6 +6,7 @@ import { Rom } from '../src/core/rom.ts';
 import { LevelEmulator } from '../src/core/levelemu.ts';
 import { loadAsar } from '../src/core/asar.ts';
 import { importGfxFile } from '../src/core/gfxfiles.ts';
+import { snesColorToRGBA } from '../src/core/gfx.ts';
 import { gameScreens } from '../src/core/pregame.ts';
 import { presentsPicture, writePicture, removePicture, pictureTile, emptyPicture, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE,
   PICTURE_SLOTS, SLOT_BYTES, SLOT_TILES, pictureDataMask, type PresentsPicture } from '../src/core/presentspicture.ts';
@@ -83,6 +84,10 @@ function picture(used: number[], files: number[], seed: number, logo: boolean): 
   // (what the machine that showed the screen shows with the ROM's picture put is what the game shows now)
   check(differing(pictureView(emu, pr1.state, presentsPicture(rom)).frame, pictureView(emu, presents(emu).state).frame) === 0, 'and the machine from before shows the game\'s picture with them put');
   check(rom.gen > gen && keptGameWrites(emu) === gw && keptPictureFit(emu).ok, 'a stroke and a colour written: what the game writes itself is not asked again for them');
+  // the back area colour shows as it is (the screen's colour math adds the fixed colour to it, which the patch leaves black)
+  changePicture(emu, (p) => { p.palette[0] = 0x3ce4; });
+  const back0 = pictureView(emu, presents(emu).state), put0 = pictureView(emu, pr1.state, presentsPicture(rom));
+  check(back0.frame[200 * 256 + 200] === snesColorToRGBA(0x3ce4) && put0.frame[200 * 256 + 200] === snesColorToRGBA(0x3ce4), `the back area colour is the palette's colour 0, in the game and put (${(back0.frame[200 * 256 + 200] >>> 0).toString(16)}, ${(snesColorToRGBA(0x3ce4) >>> 0).toString(16)})`);
   const changed = changePicture(emu, (p) => { p.slots[2] = 0x80; p.logo = false; });
   const back = presentsPicture(rom)!;
   check(back.slots[2] === 0x80 && !back.logo && back.tilemap[5] === (pictureTile(2, 9) | PIC.flipX) && back.palette[0x21] === 0x1234 && same(changed.tilemap, back.tilemap), 'a change of the picture is written');

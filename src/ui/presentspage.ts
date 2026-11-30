@@ -11,12 +11,19 @@
 //
 // While a tile is dragged, the picture is the game's with the dragged tiles drawn again where they go (the game's own
 // picture of it comes with the ROM edit).
+//
+// The side panel has tabs (ADR 0015: what is worked with now): "Logo" – all of the above – and the picture's (CONTEXT.md
+// "Picture"; presentspicpage.ts): "Paint", "Palette" and "Picture". On the logo's tab the mouse on the screen moves the
+// logo's tiles, on the picture's it paints the tilemap with the brush.
 
 import type { App } from './app.ts';
-import { h, toast, hexInput, checkbox, select, attachRectPick } from './dom.ts';
+import { h, toast, hexInput, checkbox, select, attachRectPick, pickerOpen } from './dom.ts';
 import { iconLabel } from './icons.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
-import { gameScreenKind, screenPicture, type ReachedScreen, type ScreenPicture } from '../core/pregame.ts';
+import { gameScreenKind, type ReachedScreen } from '../core/pregame.ts';
+import type { PictureView } from '../core/presentsedit.ts';
+import { PictureEditor } from './presentspicpage.ts';
+import { PAINT_HINT } from './brushsurface.ts';
 import { presentsLogo, sharing, moveLogoObj, objProps, propsByte, fileTileOf, tileNumberOf, writePresentsValue, PresentsPlay,
   type PresentsLogo, type PresentsValue, type LogoObj, type LogoMove, type ObjProps } from '../core/presents.ts';
 import { cgramToRGBA } from '../core/gfx.ts';
@@ -31,6 +38,14 @@ const SHEET_COLS = 16; // a graphics file's tiles in a row
 const SHEET_BACK = 0xff282828; // where a tile has no pixel
 const OBJ_PALETTES = 8, OBJ_COLOURS = 128; // the sprite palettes, and their first colour in CGRAM
 const HINT = 'Click a tile of the logo to select it · Drag moves it · Esc cancels';
+// the side panel's tabs: the logo's, and the picture's
+type Tab = 'logo' | 'paint' | 'palette' | 'picture';
+const TABS: { id: Tab; label: string; title: string }[] = [
+  { id: 'logo', label: 'Logo', title: 'The logo\'s tiles, the time and the colours: on the screen the mouse moves the logo\'s tiles' },
+  { id: 'paint', label: 'Paint', title: 'The picture behind the logo painted with a brush of its tiles' },
+  { id: 'palette', label: 'Palette', title: 'The picture\'s 8 palettes' },
+  { id: 'picture', label: 'Picture', title: 'The picture\'s graphics slots, the logo over it, the picture removed' },
+];
 
 export interface PresentsHost {
   app: App;
@@ -43,14 +58,15 @@ const signed = (n: number) => (n < 0 ? `−${-n}` : `+${n}`);
 
 export class PresentsPage {
   readonly canvas = h('canvas', { class: 'game-canvas presents-canvas', width: W, height: H }); // the picture (sized by the workspace's zoom)
-  readonly root: HTMLElement; // the picture with its marks
+  readonly root: HTMLElement; // the picture with its marks and the brush's frames
   readonly side = h('div', { class: 'panel game-pick presents-side' });
   private host: PresentsHost;
   private ants: AntsOverlay;
   private emu: LevelEmulator | null = null;
   private screen: ReachedScreen | null = null;
   private logo: PresentsLogo | null = null;
-  private pic: ScreenPicture | null = null;
+  private picture: PictureEditor; // the picture behind the logo, its tabs (presentspicpage.ts)
+  private tab: Tab = 'logo';
   private sel = 0; // the selected tile (an index into the logo's OBJ)
   private hover = -1; // the tile under the mouse
   private drag: { k: number; x: number; y: number; move: LogoMove | null; end: () => void } | null = null;
@@ -60,13 +76,24 @@ export class PresentsPage {
 
   constructor(host: PresentsHost) {
     this.host = host;
+    this.picture = new PictureEditor({
+      app: host.app, canvas: this.canvas, status: host.status,
+      painting: () => this.tab !== 'logo' && !this.play && !this.drag,
+      draw: () => { if (!this.play) this.draw(); },
+      build: () => this.build(),
+    });
+    // (the canvas is in the marks' overlay, that in the brush's surface: the frames of both lie over it)
     this.ants = new AntsOverlay(this.canvas, () => ({ w: W, h: H }));
-    this.root = this.ants.root;
+    this.root = this.picture.surface.root;
+    this.root.prepend(this.ants.root);
     this.canvas.addEventListener('mousedown', (e) => this.down(e));
-    this.canvas.addEventListener('mousemove', (e) => { if (!this.drag) this.setHover(this.objAt(e)); });
-    this.canvas.addEventListener('mouseleave', () => { if (!this.drag) this.setHover(-1); });
-    // the tile sheet follows the panel's width, drawn anew when it needs other screen pixels per pixel
-    new ResizeObserver(() => requestAnimationFrame(() => { if (this.logo && this.sheetPixels && this.side.isConnected && fillPixels(this.side.clientWidth, SHEET_COLS * 8) !== this.sheetPixels) this.build(); })).observe(this.side);
+    this.canvas.addEventListener('mousemove', (e) => { if (!this.drag && this.tab === 'logo') this.setHover(this.objAt(e)); });
+    this.canvas.addEventListener('mouseleave', () => { if (!this.drag && this.tab === 'logo') this.setHover(-1); });
+    // a tile sheet follows the panel's width, drawn anew when it needs other screen pixels per pixel
+    new ResizeObserver(() => requestAnimationFrame(() => {
+      if (!this.logo || !this.side.isConnected) return;
+      if (this.tab === 'paint' ? this.picture.sheetStale(this.side) : !!this.sheetPixels && fillPixels(this.side.clientWidth, SHEET_COLS * 8) !== this.sheetPixels) this.build();
+    })).observe(this.side);
     this.labelPlay();
   }
 
@@ -77,24 +104,55 @@ export class PresentsPage {
     this.emu = emu;
     this.screen = screen;
     this.logo = presentsLogo(emu, screen);
-    this.pic = screenPicture(emu, screen.state);
+    this.picture.show(emu, screen.state);
     this.sel = Math.max(0, Math.min(this.sel, this.logo.objs.length - 1));
     this.hover = -1;
     this.draw();
     this.build();
-    this.host.status(this.logo.objs.length ? HINT : 'Nintendo Presents, as the game shows it');
+    this.host.status(this.hint());
   }
-  // the page left, or shown anew: a drag is dropped, the play ends
+  // The ROM changed while the page is shown: whether the page showed it itself – only the picture's own bytes changed
+  // (a stroke, a colour, a slot), which the machine it has shows with the picture put. False: the game is to be run to
+  // the screen again (show).
+  romChanged(): boolean {
+    if (!this.emu || !this.screen || !this.logo || !this.picture.romChanged()) return false;
+    if (!this.play) this.draw();
+    this.build();
+    return true;
+  }
+  // the page left, or shown anew: a drag or a stroke is dropped, the play ends
   leave(): void {
     this.drag?.end();
+    this.picture.leave();
     if (this.play) { cancelAnimationFrame(this.play.raf); this.play = null; this.labelPlay(); }
   }
-  // Esc: a drag cancelled, the play stopped; whether it was taken
+  // the picture's size on the screen changed (the workspace's zoom): the brush's frames follow
+  zoomed(): void { this.picture.surface.frames(); }
+  // Esc: a drag or a stroke cancelled, the play stopped; on the palette's tab its keys; whether it was taken
   key(e: KeyboardEvent): boolean {
-    if (e.key !== 'Escape') return false;
-    if (this.drag) { this.drag.end(); this.draw(); this.host.status(HINT); return true; }
+    if (e.key !== 'Escape') return this.tab === 'palette' && !!this.picture.pic && this.picture.palette.key(e);
+    if (this.drag) { this.drag.end(); this.draw(); this.host.status(this.hint()); return true; }
+    if (this.picture.key(e)) return true;
     if (this.play) { this.stopPlay(); return true; }
     return false;
+  }
+  // the screen's picture: the emulated game's (while the picture behind the logo is painted: with that)
+  private get pic(): PictureView | null { return this.picture.view; }
+  // what the mouse does on the screen, for the status bar
+  private hint(): string {
+    if (this.tab !== 'logo') return this.picture.pic ? PAINT_HINT : 'Nintendo Presents has no picture behind the logo';
+    return this.logo?.objs.length ? HINT : 'Nintendo Presents, as the game shows it';
+  }
+  private setTab(tab: Tab): void {
+    if (tab === this.tab) return;
+    this.drag?.end();
+    this.picture.leave();
+    this.tab = tab;
+    this.hover = -1;
+    this.canvas.style.cursor = tab !== 'logo' && this.picture.pic ? 'crosshair' : '';
+    this.draw();
+    this.build();
+    this.host.status(this.hint());
   }
 
   // ---- the picture ----
@@ -137,11 +195,12 @@ export class PresentsPage {
     }
     ctx.putImageData(img, 0, 0);
     this.mark();
+    this.picture.surface.frames();
   }
-  // the frames: the selected tile, and the tiles moving with the one under the mouse or dragged
+  // the frames: the selected tile, and the tiles moving with the one under the mouse or dragged (on the logo's tab)
   private mark(): void {
     const logo = this.logo, marks: AntsMark[] = [];
-    if (logo && !this.play) {
+    if (logo && !this.play && this.tab === 'logo') {
       const box = (i: number, color: string): AntsMark => ({ ...this.shownAt(i), w: logo.objs[i].size, h: logo.objs[i].size, color, out: true });
       const k = this.drag?.k ?? this.hover;
       if (k >= 0) for (const i of this.movedWith(k)) if (i !== this.sel) marks.push(box(i, MARK.highlight));
@@ -174,7 +233,7 @@ export class PresentsPage {
   }
   // a tile clicked: selected; dragged: moved, written when the mouse is released
   private down(e: MouseEvent): void {
-    if (e.button !== 0 || this.play || this.drag || !this.logo) return;
+    if (e.button !== 0 || this.play || this.drag || !this.logo || this.tab !== 'logo') return;
     const k = this.objAt(e);
     if (k < 0) return;
     e.preventDefault();
@@ -218,13 +277,13 @@ export class PresentsPage {
     try {
       this.play = { run: new PresentsPlay(this.emu, this.screen), raf: 0, last: performance.now(), acc: 0 };
     } catch (e) { toast(String(e instanceof Error ? e.message : e), 'error'); return; }
+    this.picture.leave();
     this.hover = -1;
-    this.canvas.style.cursor = '';
     this.labelPlay();
     this.mark();
     this.play.raf = requestAnimationFrame((t) => this.tick(t));
   }
-  private stopPlay(note = HINT): void {
+  private stopPlay(note = this.hint()): void {
     if (!this.play) return;
     cancelAnimationFrame(this.play.raf);
     this.play = null;
@@ -268,10 +327,21 @@ export class PresentsPage {
   private set(what: string, f: PresentsValue, v: number, bytes: 1 | 2 = 1): void {
     if (v !== f.value) this.edit(what, () => writePresentsValue(this.host.app.rom, f, v, bytes));
   }
+  // the side panel: the tabs and the one shown
   private build(): void {
-    const logo = this.logo, pic = this.pic;
-    if (!logo || !pic) return;
+    if (!this.logo || !this.pic || pickerOpen(this.side)) return; // (an open colour picker closes when its field is replaced: built when it is done)
+    const tabs = h('div', { class: 'tabbar ow-side-tabs presents-tabs', role: 'tablist' },
+      TABS.map((t) => h('button', { class: t.id === this.tab ? 'active' : '', role: 'tab', 'aria-selected': String(t.id === this.tab), title: t.title, onclick: () => this.setTab(t.id) }, t.label)));
+    const p = this.picture;
     hidePickerPreview(this.side);
+    if (this.tab !== 'logo') this.sheetPixels = 0;
+    const body = this.tab === 'logo' ? this.logoPanel() : this.tab === 'paint' ? p.paintPanel(this.side) : this.tab === 'palette' ? p.palettePanel() : p.picturePanel();
+    this.side.replaceChildren(tabs, ...body);
+    this.canvas.style.cursor = this.tab !== 'logo' && p.pic ? 'crosshair' : '';
+  }
+  private logoPanel(): HTMLElement[] {
+    const logo = this.logo, pic = this.pic;
+    if (!logo || !pic) return [];
     const kind = gameScreenKind('presents'), out: (HTMLElement | null)[] = [];
     const row = (label: string, title: string, ...body: (HTMLElement | string | null)[]) => h('div', { class: 'prop game-field', title }, h('label', null, label), ...body);
     const about = (text: string) => h('p', { class: 'hint game-screen-about' }, text);
@@ -331,12 +401,12 @@ export class PresentsPage {
       out.push(h('div', { class: 'panel-title' }, 'Graphics'),
         row('File', 'The graphics file the game read on the way here whose tiles are the logo\'s', h('button', { onclick: () => this.host.app.showGfxFile(g.file) }, `${name} in the graphics workspace`)));
     }
-    this.side.replaceChildren(...out.filter((e): e is HTMLElement => !!e));
+    return out.filter((e): e is HTMLElement => !!e);
   }
 
   // The selected tile's tile: chosen from the graphics file the tiles are from, drawn as VRAM has it on this screen
   // in the tile's palette. Without a file found (or a tile that is not the file's): its number.
-  private tileFields(logo: PresentsLogo, pic: ScreenPicture, o: LogoObj, row: (label: string, title: string, ...body: (HTMLElement | string | null)[]) => HTMLElement,
+  private tileFields(logo: PresentsLogo, pic: PictureView, o: LogoObj, row: (label: string, title: string, ...body: (HTMLElement | string | null)[]) => HTMLElement,
     computed: (text: string) => HTMLElement, whose: string, shared: HTMLElement | null): HTMLElement[] {
     const g = logo.gfx, ft = fileTileOf(logo, o), field = o.tile, tip = 'The tile\'s number in the sprite graphics (hex): its top left 8×8 tile';
     this.sheetPixels = 0;
@@ -380,7 +450,7 @@ export class PresentsPage {
 
   // The selected tile's properties (YXPPCCCT): the palette chosen from the sprite palettes as the screen has them,
   // switches for the flips and the graphics page, the priority.
-  private propsFields(pic: ScreenPicture, o: LogoObj, row: (label: string, title: string, ...body: (HTMLElement | string | null)[]) => HTMLElement,
+  private propsFields(pic: PictureView, o: LogoObj, row: (label: string, title: string, ...body: (HTMLElement | string | null)[]) => HTMLElement,
     computed: (text: string) => HTMLElement, whose: string, shared: HTMLElement | null): HTMLElement[] {
     const f = o.props, p = objProps(f.value), can = f.at >= 0;
     const put = (what: string, change: Partial<ObjProps>) => this.set(`${what} of ${whose}`, f, propsByte({ ...p, ...change }));

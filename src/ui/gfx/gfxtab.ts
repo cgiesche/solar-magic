@@ -45,6 +45,7 @@ import type { GfxTarget } from './target.ts';
 import { slotRemapLine } from '../../core/remap.ts';
 import { AntsOverlay } from '../ants.ts';
 import { PaletteHover } from '../palhover.ts';
+import { chooseFromGallery, type GalleryChoice } from '../gfxgallery.ts';
 import { MARK, rgba } from '../marks.ts';
 import { icon, type IconName } from '../icons.ts';
 import { fillRail, toolRail, type RailEntry } from '../rail.ts';
@@ -380,37 +381,24 @@ export class GfxTab implements WsPanel {
     const app = this.app;
     const usage = this.usage();
     const row = this.rowForSlot(s);
-    const grid = h('div', { class: 'gt-gallery' });
-    let done: (v: number | null) => void = () => {};
-    const result = new Promise<number | null>((r) => (done = r));
-    const item = (num: number, label: string, sub: string, img?: HTMLCanvasElement) => h('div', {
-      class: `gt-gal-item${num === (s.custom ? s.file : -1) ? ' active' : ''}`,
-      onclick: () => { done(num); dlg.close(); },
-    }, img ?? h('div', { class: 'gt-gal-none' }, '—'), h('b', { class: 'mono' }, label), h('span', { class: 'hint' }, sub));
     const empty = s.kind === 'ext' || s.kind === 'lt3';
-    grid.append(item(-1, empty ? 'none' : `Default (${gfxName(s.def)})`, s.kind === 'lt3' ? (this.t.headerDefaults ? 'the layer 3 setting\'s image' : 'the game\'s border') : empty ? 'Leave slot empty' : s.kind === 'lg' ? 'the game\'s layer 3 graphics'
-      : this.t.slotDefault(s)));
-    const extra = (code: number, label: string, sub: string) => h('div', { class: 'gt-gal-item gt-gal-new', onclick: () => { done(code); dlg.close(); } },
-      h('div', { class: 'gt-gal-none' }, '+'), h('b', null, label), h('span', { class: 'hint' }, sub));
+    const choices: GalleryChoice[] = [{ code: -1, active: !s.custom, label: empty ? 'none' : `Default (${gfxName(s.def)})`,
+      sub: s.kind === 'lt3' ? (this.t.headerDefaults ? 'the layer 3 setting\'s image' : 'the game\'s border') : empty ? 'Leave slot empty' : s.kind === 'lg' ? 'the game\'s layer 3 graphics' : this.t.slotDefault(s) }];
     // the slot's range (layer 3's files are kept "as is", E00-FFF, as Lunar Magic does)
     const size = s.kind === 'lg' ? 0x800 : s.kind === 'lt3' ? 0x2000 : 0x1000;
     const free = freeGfx(app.rom, new Set(), gfxRangeFor({ slot: s.name, size }));
-    if (free >= 0) grid.append(
-      extra(NEW_FILE, 'New ExGFX …', `create empty (next free: ${gfxHex(free)}) and use here`),
-      extra(IMPORT_FILE, 'Import …', `.bin or .png into a new ExGFX number (next free: ${gfxHex(free)}), use here`));
+    if (free >= 0) choices.push(
+      { code: NEW_FILE, add: true, label: 'New ExGFX …', sub: `create empty (next free: ${gfxHex(free)}) and use here` },
+      { code: IMPORT_FILE, add: true, label: 'Import …', sub: `.bin or .png into a new ExGFX number (next free: ${gfxHex(free)}), use here` });
     for (let i = 0; i < GFX_FILES; i++) {
       if (!hasGfx(app.rom, i)) continue;
       // layer 3: only 2bpp graphics files for LG, only uncompressed tilemap files for LT3
       if ((s.kind === 'lg' || s.kind === 'lt3') && !fitsLayer3Slot(app.rom, s.name, i)) continue;
-      const c = h('canvas', { width: 128, height: 32, class: 'gt-gal-img' });
-      this.thumb(c, i, row, 128, 32);
       const users = usage.get(i) ?? [];
-      grid.append(item(i, gfxName(i), users.length ? `${users.length} Level${users.length > 1 ? 's' : ''}: ${users.slice(0, 4).map((u) => hex(u.level, 3)).join(' ')}${users.length > 4 ? ' …' : ''}` : 'unused'));
-      (grid.lastChild as HTMLElement).prepend(c);
-      (grid.lastChild as HTMLElement).querySelector('.gt-gal-none')?.remove();
+      choices.push({ code: i, active: s.custom && s.file === i, label: gfxName(i), draw: (c) => this.thumb(c, i, row, 128, 32),
+        sub: users.length ? `${users.length} Level${users.length > 1 ? 's' : ''}: ${users.slice(0, 4).map((u) => hex(u.level, 3)).join(' ')}${users.length > 4 ? ' …' : ''}` : 'unused' });
     }
-    const dlg = modal(`${s.name} of ${this.owner()}: choose graphics`, h('div', { class: 'gt-gallery-wrap' }, grid), [{ label: 'Cancel' }], () => done(null));
-    const pick = await result;
+    const pick = await chooseFromGallery(`${s.name} of ${this.owner()}: choose graphics`, choices);
     if (pick === null) return;
     if (pick === NEW_FILE || pick === IMPORT_FILE) {
       const n = pick === NEW_FILE ? await this.newExGfx(false, size, s.name) : await this.importNew(undefined, undefined, s.name);

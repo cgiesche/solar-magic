@@ -398,6 +398,14 @@ label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .game-canvas.presents-canvas { cursor: default; }
 canvas.presents-palettes { width: 100%; height: auto; aspect-ratio: 3 / 1; }
 .presents-side .game-field label.row { width: auto; color: inherit; }
+/* its side panel's tabs stay while the panel scrolls; the picture's palette: 16 swatches in a row, as wide as the panel */
+.presents-tabs { position: sticky; top: 0; z-index: 4; background: var(--surface); }
+.presents-pal { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; padding: 4px 8px; }
+.presents-pal .pt-sw { width: auto; height: auto; aspect-ratio: 1; }
+.presents-pal-tools { flex-wrap: wrap; }
+.presents-box { margin: 4px 8px; }
+.presents-side .game-field .pt-slider { min-width: 0; }
+.presents-paint > .row, .presents-paint > .hint { padding: 2px 8px; flex-wrap: wrap; }
 .game-play-saves { display: inline-flex; align-items: center; gap: 4px; }
 .game-start-message { font-family: var(--font-mono, monospace); white-space: pre; overflow-x: auto; }
 .game-mark { display: inline-block; width: 0.8em; height: 0.8em; border: 2px solid; margin-right: 6px; vertical-align: -0.1em; }

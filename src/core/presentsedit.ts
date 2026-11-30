@@ -66,6 +66,7 @@ export interface PictureView {
 // machine is left after the frames drawn.
 export function pictureView(emu: LevelEmulator, state: SnesState, pic?: PresentsPicture | null, files?: (Uint8Array | null)[]): PictureView {
   const s = emu.snes, ppu = new PPU(s), hook = s.hook;
+  s.rom = emu.rom.data; // (the ROM as it is now: the frames run its code)
   s.loadState(state);
   const shows = pic ? putPicture(s, emu.rom, pic, files) : showsBg1(s.ppuRegs);
   s.ppu = ppu;

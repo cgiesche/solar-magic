@@ -6,7 +6,7 @@
 // stripe image, in place; the cursor's cells and the cells the game writes over are marked) – painted with layer 3's
 // 8x8 tiles as every brush editor paints (brushsurface.ts, ADR 0011); a stroke is one ROM edit when the mouse is
 // released. Nintendo Presents has a page of its own (presentspage.ts: the logo's tiles moved in the picture, what the
-// game reads the logo from as fields beside it). The title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
+// game reads the logo from as fields beside it; the picture behind the logo painted, presentspicpage.ts). The title screen page also has the title screen movement (titlemoves.ts): its timeline under the picture, which is the
 // game's at the playhead, played and recorded there. The other screens are pictures; an editor for one of them
 // replaces its picture in `showScreen`. "Start of game" (startpage.ts) is no screen: what a new save file starts with –
 // the intro, the lives, the start position, the initial level flags – beside the intro's picture.
@@ -150,6 +150,9 @@ export class GameView {
     // a ROM edit, undo or redo: shown as in the ROM (a stroke being painted is dropped)
     app.on('rom-change', () => {
       if (!this.root.isConnected) return;
+      // (Nintendo Presents' picture painted: its page shows it from the machine it has – the game is not run again,
+      // and reaches the screens it reached)
+      if (this.tab === 'presents' && this.presentsShown && this.presents.romChanged()) return;
       // (the list a moment later: the game run to every screen again, not while a stroke's edit is shown)
       clearTimeout(this.listTimer);
       this.listTimer = window.setTimeout(() => { if (this.root.isConnected) this.listScreens(); }, 300);
@@ -463,6 +466,7 @@ export class GameView {
     this.zoomCtl?.update();
     this.surface.frames();
     this.menuSurface?.frames();
+    this.presents.zoomed();
     // (the picture starts after the scroller's padding)
     const pad = SCROLLER_PAD, at = (s: number, a: number) => (s + a - pad) / old * this.zoom + pad - a;
     if (sc && old !== this.zoom) { sc.scrollLeft = at(sc.scrollLeft, ax); sc.scrollTop = at(sc.scrollTop, ay); }

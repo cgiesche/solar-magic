@@ -591,7 +591,7 @@ Where it goes, learned by emulation (`tools/testpresentspicture.ts`):
 |---|---|
 | BG1's graphics | VRAM `$6000`. Tiles `000`–`07F` are the logo's file (GFX00) as the game has it loaded for the OBJ; the slots are tiles `080`–`3FF`: slots 1–3 at `$6800`–`$7FFF`, slots 4–7 past VRAM's end at `$0000`–`$1FFF` |
 | Tilemap | VRAM `$5C00`: the fourth screen of layer 3's tilemap, of which the game's sub screen shows the first |
-| Palette | CGRAM `$00`–`$7F`; colour `$00` also in `$0701`, from where the game's NMI writes the back area colour every frame. Colour `$64` is the game's: its NMI writes its flashing yellow there every frame, on this screen too |
+| Palette | CGRAM `$00`–`$7F`; colour `$00` is the back area colour. `$0701`, from where the game's NMI writes the fixed colour every frame, is set to black: the screen's colour math (`$2131` = `$20`) adds the fixed colour to the back area, and with the colour there too it showed twice as bright. Colour `$64` is the game's: its NMI writes its flashing yellow there every frame, on this screen too |
 | Scroll | the game's NMI writes it from layer 1's position every frame; Y is -1, so that the console's first line is the tilemap's first |
 
 All of this the title screen's load writes anew: with a picture the title screen is the same machine as without –

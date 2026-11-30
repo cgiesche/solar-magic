@@ -27,10 +27,11 @@
 //   896 tiles: every tile of the screen may be another.
 // - The tilemap is at $5C00: the fourth screen of layer 3's tilemap, which the game has on the sub screen (colour
 //   math on the back area colour) showing its first.
-// - The palette is CGRAM's first half, the 8 BG palettes; its colour 0 is the back area colour, which the game's NMI
-//   writes from its copy in RAM every frame – set there too. One colour is not the picture's: the game's NMI writes
-//   its flashing yellow (the coins') into palette 6 every frame, on this screen as in a level. Which, the game is
-//   asked (gameColours).
+// - The palette is CGRAM's first half, the 8 BG palettes; its colour 0 is the back area colour. The screen's colour
+//   math adds the fixed colour to the back area, and the game's NMI writes the fixed colour from its back area colour
+//   in RAM every frame: the patch leaves that at black, so that colour 0 shows as it is (with the colour there too it
+//   showed twice as bright). One colour is not the picture's: the game's NMI writes its flashing yellow (the coins')
+//   into palette 6 every frame, on this screen as in a level. Which, the game is asked (gameColours).
 // - Of the logo's file the game's NMI writes a few tiles anew every frame (where the player's tiles go in a level).
 //
 // What is stored: in the patch's own free space the slots' file numbers, whether the logo shows, the palette and a
@@ -173,15 +174,15 @@ Picture:
   LDX #$1801 : STX $4300
   LDA #$01 : STA $420B
 
-  ; the palette: the 8 BG palettes, colour 0 also where the game's NMI takes the back area colour from
+  ; the palette: the 8 BG palettes. Colour 0 is the back area colour: the fixed colour, which the screen's colour
+  ; math adds to it and the game's NMI writes from RAM every frame, is left at black
   STZ $2121
   LDX.w #Palette : STX $4302
   LDA.b #Palette>>16 : STA $4304
   LDX #${hx(PICTURE_COLOURS * 2)} : STX $4305
   LDX #$2200 : STX $4300
   LDA #$01 : STA $420B
-  LDA.l Palette : STA !Backdrop
-  LDA.l Palette+1 : STA !Backdrop+1
+  STZ !Backdrop : STZ !Backdrop+1
 
   ; BG1: its tilemap (32x32), its graphics, and its first line at the screen's top
   LDA #${hx(MAP_VRAM >> 8, 2)} : STA $2107
@@ -383,7 +384,7 @@ export function shownPicture(st: SnesState): ShownPicture | null {
 }
 
 // A picture put into a machine that shows one (shownPicture), as the game would have it there had the ROM this
-// picture: the tilemap, the palette (its colour 0 where the game's NMI takes the back area colour from too), the
+// picture: the tilemap, the palette (the fixed colour's source in RAM at black, as the patch leaves it), the
 // slots' files – `files`: a slot's file as bytes instead of the ROM's (a file not in the ROM yet; null or none: the
 // ROM's) – and the logo's OBJ on the main screen or off it. For a picture drawn before it is written (a stroke
 // being painted, a picture about to be imported); false: the machine shows no picture, nothing was put.
@@ -399,8 +400,7 @@ export function putPicture(s: Snes, rom: Rom, pic: PresentsPicture, files: (Uint
     for (let i = 0; i < SLOT_BYTES; i++) vram[(at + i) & 0xffff] = data[i] ?? 0; // (past VRAM's end: at its start)
   });
   pic.palette.forEach((c, i) => { s.cgram[i * 2] = c & 0xff; s.cgram[i * 2 + 1] = (c >> 8) & 0x7f; });
-  s.wram[RAM.backdrop] = pic.palette[0] & 0xff;
-  s.wram[RAM.backdrop + 1] = (pic.palette[0] >> 8) & 0x7f;
+  s.wram[RAM.backdrop] = s.wram[RAM.backdrop + 1] = 0;
   regs[0x2c] = pic.logo ? regs[0x2c] | TM_OBJ : regs[0x2c] & ~TM_OBJ;
   return true;
 }
