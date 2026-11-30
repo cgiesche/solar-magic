@@ -291,8 +291,6 @@ export class OverworldView {
   // the graphics workspace on a submap's graphics (shown at an event progress)
   onEditGraphics: (map: number, progress: EventProgress) => void = () => {};
   onEditBorder: (map: number) => void = () => {};
-  // test play from the selected tile with the checked events (the event list's button, as key T)
-  onTestPlay: () => void = () => {};
 
   constructor(app: App) {
     onTokensChanged(() => this.paint()); // (the backdrop is a UI token: another theme)
@@ -1845,8 +1843,7 @@ export class OverworldView {
     this.evList.replaceChildren(
       h('div', { class: 'ow-ev-head' },
         h('button', { title: 'Check every event: the map with every event passed', onclick: () => this.setChecked(eventBits(OW_EVENTS)) }, 'All'),
-        h('button', { title: 'Check no event: the map before events', onclick: () => this.setChecked(eventSetOf([])) }, 'None'),
-        h('button', { title: 'Test play from the selected tile with a save of exactly the checked events (T)', onclick: () => this.onTestPlay() }, iconLabel('play', 'Test play'))),
+        h('button', { title: 'Check no event: the map before events', onclick: () => this.setChecked(eventSetOf([])) }, 'None')),
       before,
       // (while the submaps' views are learned the submaps' events are one group)
       ...list.groups.flatMap((g) => group(this.views || !g.submap ? MAP_NAMES[g.submap] : 'Submaps', g.entries, true)),
