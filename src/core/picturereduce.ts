@@ -28,12 +28,20 @@
 //   colour as the file has it, so what the rounding to 15 bits drops is spread as well (a smooth dark gradient shows
 //   no steps), and both stay within the tile's palette: the limits are the same, only the pixels are other ones.
 //   A pixel is only ever a colour near the nearest one (MIX_FAR): where a tile's palette has nothing near on the
-//   other side, the pixel is the nearest colour – steps stay there, rather than specks of a far colour. An image
-//   that fits is not dithered, whatever is asked, and a transparent pixel never. In an image that does not fit,
-//   every tile is dithered, those whose colours their palette has too: a colour of the file lies between two of 15
-//   bits more often than on one (ordered, a pixel whose colour is exactly its palette's as the screen shows it
-//   stays; diffused, it may still take what its neighbours lost). Dithered tiles are seldom the same: more tiles
-//   are stored (never more than the screen's 896, which 7 files hold).
+//   other side, the pixel is the nearest colour – steps stay there, rather than specks of a far colour. A
+//   transparent pixel is never dithered. Every tile is dithered, those whose colours their palette has too: a colour
+//   of the file lies between two of 15 bits more often than on one (ordered, a pixel whose colour is exactly its
+//   palette's as the screen shows it stays; diffused, it may still take what its neighbours lost). Dithered tiles are
+//   seldom the same: more tiles are stored (never more than the screen's 896, which 7 files hold).
+// - An image that fits is dithered too where that is asked and there is something to spread (#585): its palettes
+//   are the ones it fits in, and what is spread is only what the rounding to 15 bits drops – a smooth image of few
+//   hues, a dark gradient, shows no steps then. There is nothing to spread where every pixel's colour is one of 15
+//   bits as the file has it (`between` is 0): such an image is never dithered, whatever is asked – pixel art comes
+//   back pixel for pixel. A colour of the file is one of 15 bits where its channels are what the screen shows for
+//   them (the 5 bits with the upper 3 repeated: 0, 8, 16 … 247, 255), and in a file all of whose channels are
+//   multiples of 8 (0, 8 … 248: the 5 bits with nothing below them, as many tools write them) every colour is.
+//   An image without a colour between that does not fit is dithered by its 5 bits (248 is the brightest there is,
+//   not a little less than it).
 // - Everything is in the order of the image and of the numbers: the same image gives the same result.
 //
 // docs/credits.md names the algorithms' authors.
@@ -49,15 +57,16 @@ export const WORD = { tile: 0x03ff, paletteShift: 10, flipX: 0x4000, flipY: 0x80
 export interface ReduceOptions {
   reserved?: number[]; // colours (0–127) not to be used
   back?: number | null; // the back area colour (15 bit); null or none: the image's most frequent colour
-  dither?: Dither; // for an image that does not fit; none: 'none'
+  dither?: Dither; // none: 'none'. (An image whose colours are all of 15 bits and that fits is never dithered.)
 }
 export type Dither = 'none' | 'ordered' | 'diffusion';
 export interface Reduced {
   palette: Uint16Array; // 128 colours (15 bit); colour 0 is the back area colour
   tiles: Uint8Array; // the tiles stored: 64 colour numbers (0–15) each, row by row
   tilemap: Uint16Array; // 32×28 words, row by row (WORD)
-  exact: boolean; // the image fits: no pixel is another colour than its own, rounded to 15 bits
-  dither: Dither; // how it was dithered ('none' for an image that fits, whatever was asked)
+  fits: boolean; // the image fits the palettes: not dithered, every pixel is its own colour, rounded to 15 bits
+  exact: boolean; // no pixel is another colour than its own, rounded to 15 bits (it fits and was not dithered)
+  dither: Dither; // how it was dithered ('none' where there was nothing to dither, whatever was asked)
   counts: {
     fileColours: number; // the image's colours as the file has them (24 bit), transparent pixels aside
     colours: number; // the image's colours rounded to 15 bits, the back area colour among them
@@ -66,6 +75,7 @@ export interface Reduced {
     pixelsChanged: number;
     tilesChanged: number; // the screen's tiles (of 896) with such a pixel
     transparent: number; // the image's transparent pixels (they show the back area colour)
+    between: number; // the pixels whose colour, as the file has it, is none of 15 bits: it lies between two
     palettes: number; // the palettes with a colour
     tiles: number; // the tiles stored
     files: number; // the graphics files they take
@@ -278,6 +288,8 @@ function ordered(r: number, g: number, b: number, x: number, y: number, pal: num
 const DIFFUSE_MOST = 4;
 
 // ---- the reduction ----
+// what the screen shows for a channel of 5 bits, of 255: the 5 bits with the upper 3 repeated (gfx.ts)
+const SHOWN = Uint8Array.from({ length: 32 }, (_, v) => (v << 3) | (v >> 2));
 const lum = (c: number): number => { const [r, g, b] = ch(c); return 3 * r + 6 * g + b; };
 
 // The image – `rgba`: 256×224 pixels of 4 bytes, red, green, blue, alpha – reduced. Throws for another size.
@@ -290,13 +302,17 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
   const caps = places.map((p) => p.length);
 
   // the pixels' colours, -1 a transparent one
+  // (low: the low 3 bits any channel has – none: the file's channels are the 5 bits with nothing below them;
+  // off: the pixels with a channel that is not what the screen shows for its 5 bits)
   const src = new Int32Array(N), freq = new Map<number, number>(), file = new Set<number>();
-  let transparent = 0;
+  let transparent = 0, low = 0, off = 0;
   for (let i = 0; i < N; i++) {
     const r = rgba[i * 4], g = rgba[i * 4 + 1], b = rgba[i * 4 + 2];
     if (rgba[i * 4 + 3] < 128) { src[i] = -1; transparent++; continue; }
     const c = (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10);
     src[i] = c;
+    low |= r | g | b;
+    if (r !== SHOWN[r >> 3] || g !== SHOWN[g >> 3] || b !== SHOWN[b >> 3]) off++;
     file.add((r << 16) | (g << 8) | b);
     freq.set(c, (freq.get(c) ?? 0) + 1);
   }
@@ -307,6 +323,7 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
     for (const [c, k] of freq) if (k > most || (k === most && c < back)) { most = k; back = c; }
   }
   back &= 0x7fff;
+  const eights = (low & 7) === 0, between = eights ? 0 : off;
   const open = new Uint8Array(N); // the transparent pixels
   if (transparent) { for (let i = 0; i < N; i++) if (src[i] < 0) { src[i] = back; open[i] = 1; } freq.set(back, (freq.get(back) ?? 0) + transparent); }
 
@@ -338,9 +355,10 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
   // rounding to 15 bits dropped is spread too)
   // (it fits where the packing found it to, or – that not found – where the grouping left every tile its colours)
   const fitting = !!packed || hists.every((hist, t) => hist.every(([c]) => index[of[t]].has(c)));
-  const dither: Dither = fitting ? 'none' : opts.dither ?? 'none', pals = palettes.map((pal) => [back, ...pal]);
+  // (nothing to dither: it fits and every colour is one of 15 bits)
+  const dither: Dither = fitting && !between ? 'none' : opts.dither ?? 'none', pals = palettes.map((pal) => [back, ...pal]);
   const show = new Int32Array(N), fine = new Float32Array(dither === 'none' ? 0 : N * 3);
-  if (dither !== 'none') for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) fine[i * 3 + k] = open[i] ? 0 : rgba[i * 4 + k] * 31 / 255;
+  if (dither !== 'none') for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) fine[i * 3 + k] = open[i] ? 0 : between ? rgba[i * 4 + k] * 31 / 255 : rgba[i * 4 + k] >> 3;
   if (dither === 'diffusion') {
     // (what the row's pixels are to take from the pixels before them, and the next row's: red, green, blue each)
     let row = new Float64Array((REDUCE_W + 2) * 3), below = new Float64Array((REDUCE_W + 2) * 3);
@@ -412,8 +430,8 @@ export function reducePicture(rgba: Uint8Array | Uint8ClampedArray, opts: Reduce
   }
   const tiles = stored.length / 64;
   return {
-    palette, tiles: Uint8Array.from(stored), tilemap, exact: pixelsChanged === 0, dither,
-    counts: { fileColours: file.size, colours: freq.size, used: shown.size, coloursChanged: changedColours.size, pixelsChanged, tilesChanged, transparent,
+    palette, tiles: Uint8Array.from(stored), tilemap, fits: fitting, exact: pixelsChanged === 0, dither,
+    counts: { fileColours: file.size, colours: freq.size, used: shown.size, coloursChanged: changedColours.size, pixelsChanged, tilesChanged, transparent, between,
       palettes: palettes.filter((p) => p.length).length, tiles, files: Math.ceil(tiles / FILE_TILES) },
   };
 }

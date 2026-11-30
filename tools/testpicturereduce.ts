@@ -295,12 +295,46 @@ function within(r: Reduced, what: string): Uint16Array {
       if (name === 'a sky') check(e < e0 * 0.75, `a sky, ${dither}: by a quarter and more`);
     }
   }
-  // an image that fits is not touched, whatever is asked – its colours with low bits of every kind
+  // an image that fits with colours of 15 bits only – pixel art – is not touched, whatever is asked: there is nothing
+  // to spread. Its channels as the screen shows 5 bits (0, 8 … 247, 255), or the 5 bits with nothing below (0, 8 … 248)
+  const x8 = (v: number) => (v << 3) | (v >> 2);
+  const artOf = (to: (v: number) => number) => full((x, y) => { const k = ((x >> 3) + (y >> 3) * 3) % 8, i = (x + y * 5) % 12; return [to(k * 4 + 1), to(i * 2 + 3), to((k * 11 + i * 17) % 32)]; });
+  for (const [name, art] of [['as the screen shows them', artOf(x8)], ['as multiples of 8', artOf((v) => v << 3)]] as [string, Uint8Array][]) {
+    const f0 = reducePicture(art, { reserved: RESERVED });
+    check(f0.fits && f0.exact && f0.counts.between === 0, `pixel art, its colours of 15 bits ${name}, fits and has no colour between`);
+    for (const dither of ['ordered', 'diffusion'] as const) {
+      const f = reducePicture(art, { reserved: RESERVED, dither });
+      check(f.fits && f.exact && f.dither === 'none' && same(f.tiles, f0.tiles) && same(f.tilemap, f0.tilemap) && same(f.palette, f0.palette) && differing(reducedImage(f), rounded(art, 0)) === 0, `it is not dithered (${dither} asked): every pixel its colour`);
+    }
+  }
+  // (#585) an image that fits with colours between those of 15 bits: pixel for pixel unless dithering is asked for –
+  // then dithered in the palettes it fits in, which spreads what the rounding drops. A dark gradient: 9 greys of 15
+  // bits, 65 in the file
+  const dusk = full((x) => [x / 4, x / 4, x / 4]);
+  const d0 = reducePicture(dusk, { reserved: RESERVED, back: 0 }), dPlain = within(d0, 'a dark gradient that fits');
+  check(d0.fits && d0.exact && d0.dither === 'none' && d0.counts.between > 50000 && differing(dPlain, rounded(dusk, 0)) === 0, `a dark gradient fits (${d0.counts.fileColours} colours in the file, ${d0.counts.colours} of 15 bits) and comes back pixel for pixel where no dithering is asked`);
+  const de0 = afar(dusk, dPlain);
+  for (const dither of ['ordered', 'diffusion'] as const) {
+    const r = reducePicture(dusk, { reserved: RESERVED, back: 0, dither }), out = within(r, `the dark gradient, ${dither}`), e = afar(dusk, out);
+    check(r.fits && !r.exact && r.dither === dither && same(r.palette, d0.palette) && r.counts.used === d0.counts.used, `the dark gradient, ${dither}: dithered in the palettes it fits in, with no colour more`);
+    check(e < de0 * 0.5, `the dark gradient, ${dither}: its steps of 15 bits go – a channel ${e.toFixed(3)} of 31 off seen from afar instead of ${de0.toFixed(3)}`);
+    let far = 0;
+    for (let i = 0; i < W * H; i++) if (Math.abs((out[i] & 31) - (dPlain[i] & 31)) > 1) far++;
+    check(far === 0, `the dark gradient, ${dither}: every pixel its own grey or the one beside it (${far} are not)`);
+    const again = reducePicture(dusk, { reserved: RESERVED, back: 0, dither });
+    check(same(again.tiles, r.tiles) && same(again.tilemap, r.tilemap), `the dark gradient, ${dither}: the same result twice`);
+  }
+  // colours with low bits of every kind that fit: not touched by default, and counted as between
   const fitting = full((x, y) => { const k = ((x >> 3) + (y >> 3) * 3) % 8, i = (x + y * 5) % 12; return [k * 30 + 7, i * 20 + 3, (k * 11 + i * 17) % 256]; });
   const f0 = reducePicture(fitting, { reserved: RESERVED });
+  check(f0.fits && f0.exact && f0.dither === 'none' && f0.counts.between > 0 && differing(reducedImage(f0), rounded(fitting, 0)) === 0, 'an image that fits is taken pixel for pixel where no dithering is asked, whatever its low bits');
+  // an image of multiples of 8 that does not fit is dithered by its 5 bits (248 is the brightest, not a little less):
+  // the same result as the same image written as the screen shows the 5 bits
+  const manyOf = (to: (v: number) => number) => full((x, y) => [to(x >> 3), to(Math.floor(y * 31 / 223)), to(((x + y) >> 2) & 31)]);
   for (const dither of ['ordered', 'diffusion'] as const) {
-    const f = reducePicture(fitting, { reserved: RESERVED, dither });
-    check(f0.exact && f.exact && f.dither === 'none' && same(f.tiles, f0.tiles) && same(f.tilemap, f0.tilemap) && same(f.palette, f0.palette) && differing(reducedImage(f), rounded(fitting, 0)) === 0, `an image that fits is not dithered (${dither} asked): every pixel its colour`);
+    const c8 = reducePicture(manyOf((v) => v << 3), { reserved: RESERVED, back: 0, dither }), cs = reducePicture(manyOf(x8), { reserved: RESERVED, back: 0, dither });
+    within(c8, `multiples of 8 that do not fit, ${dither}`);
+    check(!c8.fits && c8.dither === dither && c8.counts.between === 0 && same(c8.palette, cs.palette) && same(c8.tiles, cs.tiles) && same(c8.tilemap, cs.tilemap), `multiples of 8 that do not fit, ${dither}: dithered as the same colours written as the screen shows them`);
   }
   // transparent pixels stay the back area colour, also beside pixels that lose
   const holed = hues.slice();

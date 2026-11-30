@@ -13,10 +13,12 @@
 //   or sharply (the nearest pixel: only colours the image has). To begin with sharply for an image of few colours
 //   (fewColours: pixel art), smoothly for every other. (Pixel art of whole blocks, 512×448 drawn 2×2, comes out
 //   pixel for pixel either way.)
-// - Dithering, for an image that does not fit the picture's palettes: none (every pixel the nearest colour of its
-//   tile's palette: flat steps), ordered (two colours mixed in a fixed pattern) or error diffusion (to begin with,
-//   for an image of more than 256 colours: a photograph; none for pixel art, whose flat areas stay flat). An image
-//   that fits is never dithered: the choice is not offered for it.
+// - Dithering, where there is something to dither: none (every pixel the nearest colour of its tile's palette: flat
+//   steps), ordered (two colours mixed in a fixed pattern) or error diffusion (to begin with, for an image of more
+//   than 256 colours: a photograph; none for pixel art, whose flat areas stay flat). There is something to dither
+//   in an image that does not fit the picture's palettes, and in one that fits but has colours between those of the
+//   game's 15 bits (a smooth image of few hues: dithered, the steps of the 15 bits go). An image that fits with
+//   colours of 15 bits only – pixel art – is never dithered: the choice is not offered for it.
 // - The back area colour (the image's most frequent colour, black or the present picture's – to begin with the
 //   first, black where the screen has transparent pixels: an image with them, or one that does not fill the screen).
 // - Whether the present picture's graphics files that nothing else uses are removed from the ROM in the same edit (to
@@ -193,8 +195,9 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
         h('label', null, 'Size'), keyed('size', select(sizeList, size, (v) => { size = v; again('size')(); })))] : []),
       ...(scaled() ? [h('div', { class: 'row', title: 'How the pixels of a scaled image are made. Smoothly: a pixel is the mean of the image\'s pixels it covers – for photographs and paintings; it makes colours the image does not have. Sharply: a pixel is the image\'s pixel at its middle (nearest neighbour) – for pixel art: only the image\'s own colours, hard edges; thin lines may go. To begin with: sharply for an image of at most 256 colours.' },
         h('label', null, 'Scaled'), keyed('sharp', select([[0, 'smoothly – the mean of the pixels covered'], [1, 'sharply – the nearest pixel, the image\'s colours only']], sharp ? 1 : 0, (v) => { sharp = v === 1; again('sharp')(); })))] : []),
-      // (not for a picture that fits: there is nothing to dither. While the picture is made the row stays as it was.)
-      ...(shown && !shown.r.exact ? [h('div', { class: 'row', title: 'How a pixel takes a colour where the image has more colours than the picture holds. None: the nearest colour of its tile\'s palette – smooth gradients become flat steps; flat areas stay flat. Ordered: two near colours of the palette mixed in a fixed pattern of 8×8 (Bayer). Error diffusion: what a pixel loses is passed on to the pixels after it (Floyd–Steinberg) – the smoothest for photographs. Either way within the same 8 palettes of 15 colours, one per tile; dithered tiles are seldom the same, so more tiles are stored (never more than the 7 files hold). To begin with: error diffusion for an image of more than 256 colours, none for others.' },
+      // (not for a picture that fits with colours of 15 bits only: there is nothing to dither. While the picture is
+      // made the row stays as it was.)
+      ...(shown && (!shown.r.fits || shown.r.counts.between > 0) ? [h('div', { class: 'row', title: 'How a pixel takes a colour where the image has colours the picture does not hold – more than fit its palettes, or colours between those of the game\'s 15 bits. None: the nearest colour of its tile\'s palette – smooth gradients become flat steps; flat areas stay flat. Ordered: two near colours of the palette mixed in a fixed pattern of 8×8 (Bayer). Error diffusion: what a pixel loses is passed on to the pixels after it (Floyd–Steinberg) – the smoothest for photographs. Either way within 8 palettes of 15 colours, one per tile; dithered tiles are seldom the same, so more tiles are stored (never more than the 7 files hold). To begin with: error diffusion for an image of more than 256 colours, none for others.' },
         h('label', null, 'Dithering'), keyed('dither', select([[0, 'none – every pixel the nearest colour'], [1, 'ordered – a fixed pattern'], [2, 'error diffusion – the smoothest']], DITHERS.indexOf(dither), (v) => { dither = DITHERS[v]; again('dither')(); })))] : []),
       h('div', { class: 'row', title: 'The colour behind every tile: transparent pixels show it, and so does the screen beside an image that does not fill it. Pixels of this colour cost their tile no palette entry. To begin with: the image\'s most frequent colour; black where the screen has transparent pixels.' },
         h('label', null, 'Back area colour'), keyed('back', select([[BACK_IMAGE, 'the image\'s most frequent colour'], [BACK_BLACK, 'black'], [BACK_PICTURE, 'the present picture\'s']], backFrom, (v) => { backChosen = v; again('back')(); })),
@@ -216,7 +219,8 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
       const facts: string[] = [
         sizeFact(shown.placed),
         c.fileColours === c.colours || (c.transparent && c.fileColours + 1 === c.colours) ? `${count(c.colours, 'colour')}${whole || !shown.placed.resampled ? '' : ' on the screen'}.` : `${count(c.fileColours, 'colour')} ${whole || !shown.placed.resampled ? 'in the file' : 'on the screen'}, ${c.colours} rounded to the game's 15 bits.`,
-        r.exact ? 'It fits: 8 palettes of 15 colours, each tile of 8×8 using one. Every pixel keeps its colour.'
+        r.exact ? `It fits: 8 palettes of 15 colours, each tile of 8×8 using one. Every pixel keeps its colour${c.between ? ', rounded to the game\'s 15 bits (not dithered)' : ''}.`
+          : r.fits ? `It fits: 8 palettes of 15 colours, each tile of 8×8 using one – every colour is kept. Dithered${r.dither === 'ordered' ? ' in a fixed pattern' : ' by error diffusion'}: what the rounding to 15 bits drops is spread, so ${count(c.pixelsChanged, 'pixel')} in ${count(c.tilesChanged, 'tile')} ${c.pixelsChanged === 1 ? 'is' : 'are'} a near colour of ${c.pixelsChanged === 1 ? 'its' : 'their'} tile's palette instead of ${c.pixelsChanged === 1 ? 'its' : 'their'} own.`
           : `It does not fit 8 palettes of 15 colours with one palette per 8×8 tile: reduced to ${count(c.used, 'colour')}. Changed: ${c.coloursChanged} of ${count(c.colours, 'colour')}, ${c.tilesChanged} of ${REDUCE_COLS * REDUCE_ROWS} tiles (${count(c.pixelsChanged, 'pixel')}). ${r.dither === 'none' ? 'Not dithered: every pixel is the nearest colour of its tile\'s palette.' : `Dithered${r.dither === 'ordered' ? ' in a fixed pattern' : ' by error diffusion'}: near colours of a tile\'s palette are mixed for those between them.`}`,
         ...(c.transparent ? [`${count(c.transparent, 'transparent pixel')} ${c.transparent === 1 ? 'shows' : 'show'} the back area colour.`] : []),
         `${count(c.tiles, 'different tile')} (the same and flipped ones stored once${r.dither === 'none' ? '' : '; dithering makes more of them different'}) in ${count(c.files, 'graphics file')} of 128 tiles: ${c.files} of the picture's ${PICTURE_SLOTS} slots, ${c.palettes} of its 8 palettes.`,
