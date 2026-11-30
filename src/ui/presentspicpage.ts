@@ -10,6 +10,9 @@
 // - The palette: presentspalette.ts.
 // - The slots: a graphics file chosen for each from the files that fit, as a level's (gfxgallery.ts), with the way
 //   to the file in the graphics workspace; whether the logo shows over the picture; the picture removed.
+// - The timing (CONTEXT.md "Timing"), on the logo's tab where the game's time is without a picture: the fade in, the
+//   time and the fade out in frames, with the seconds beside. Where the picture's patch does not time the screen
+//   (another patch does), the page says so and the time stays the game's field.
 //
 // The picture shown is the emulated game's: the machine that shows the screen, with the ROM's picture put (while a
 // stroke is painted or a colour dragged: with that). After a change of the picture's own bytes nothing is emulated
@@ -20,7 +23,7 @@ import { h, toast, checkbox } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
 import { asarReady, loadAsar } from '../core/asar.ts';
-import { presentsPicture, writePicture, removePicture, fitsPictureSlot, pictureDataMask, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES,
+import { presentsPicture, writePicture, removePicture, fitsPictureSlot, pictureDataMask, pictureTiming, timingFit, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES,
   SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PictureFit } from '../core/presentspicture.ts';
 import { keptPictureFit, keptGameWrites, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, newPicture, changePicture, pictureOnlyChange,
   type PictureView, type PictureBrush } from '../core/presentsedit.ts';
@@ -37,6 +40,7 @@ import { PicturePalette } from './presentspalette.ts';
 
 const SHEET = 128; // the tile sheet's width in pixels
 const NEW_FILE = -2; // the gallery's "New ExGFX"
+const FPS = 60; // the frames of a second, for a time said in seconds
 const hex = (n: number, d = 2) => n.toString(16).toUpperCase().padStart(d, '0');
 const message = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -233,6 +237,40 @@ export class PictureEditor {
       this.about('The game\'s screen is empty but for the logo. A picture gives it a background as a level has one: graphics files in seven slots, a palette of its own and a tilemap of 32×28 tiles, painted here.'),
       this.about(`The first picture installs a patch of the editor's (“${PICTURE_PATCH_NAME}”), which draws it; “Remove the picture” takes both out again.`),
       h('div', { class: 'prop game-field' }, make, this.busy ? h('span', { class: 'hint' }, this.busy) : null)];
+  }
+
+  // The section "Time" of the logo's tab with a picture whose patch times the screen: the fade in, the time and the
+  // fade out, each a number of frames with its seconds; a change is one ROM edit, after which the game is run to the
+  // screen again. null: the game times the screen (no picture, or one beside another patch's timing: `timingNote`).
+  timeFields(): HTMLElement[] | null {
+    const pic = this.pic, emu = this.emu;
+    if (!pic || !emu || !pictureTiming(emu.rom)) return null;
+    const field = (label: string, title: string, value: number, min: number, max: number, what: (v: number) => string, set: (p: PresentsPicture, v: number) => void, none = ''): HTMLElement => {
+      const inp = h('input', { type: 'number', min, max, value: String(value), class: 'game-num' });
+      inp.addEventListener('change', () => {
+        const v = Math.round(Number(inp.value));
+        if (inp.value.trim() === '' || !(v >= min && v <= max)) inp.value = String(value); else if (v !== value) this.edit(what(v), (p) => set(p, v));
+      });
+      return h('div', { class: 'prop game-field', title }, h('label', null, label), inp, h('span', { class: 'hint' }, value || !none ? `≈ ${(value / FPS).toFixed(1)} s` : none));
+    };
+    const frames = (v: number) => `${v} frame${v === 1 ? '' : 's'}`;
+    return [
+      field('Fade in', `The frames the screen takes from black to full brightness (0–${MAX_FADE}; 0: none – the screen is there at once, as in the game)`, pic.fadeIn, 0, MAX_FADE,
+        (v) => (v ? `fade in ${frames(v)}` : 'no fade in'), (p, v) => { p.fadeIn = v; }, 'none'),
+      field('Frames', `The frames the screen shows at full brightness, after the fade in (1–${MAX_TIME}; 60 frames are a second). The picture's patch counts them: the game's own byte holds 255.`, pic.time, 1, MAX_TIME,
+        (v) => `time ${frames(v)}`, (p, v) => { p.time = v; }),
+      field('Fade out', `The frames the screen takes to black (0–${MAX_FADE}; 0: the game's own fade, a step of brightness every two frames)`, pic.fadeOut, 0, MAX_FADE,
+        (v) => (v ? `fade out ${frames(v)}` : 'the game\'s fade out'), (p, v) => { p.fadeOut = v; }, 'the game\'s own'),
+      this.about('The picture\'s patch times the screen. After the time the game loads graphics – the picture stands for about half a second more – and then the screen fades out.'),
+    ];
+  }
+  // what to say at the game's time field: how fades and a longer time are had, or why the picture has none
+  timingNote(): string {
+    const emu = this.emu;
+    if (!emu) return '';
+    if (!this.pic) return this.fit.ok ? 'A fade in, a fade out and a time of more than 255 frames come with a picture (tab “Picture”).' : '';
+    const fit = timingFit(emu);
+    return fit.ok ? '' : `No fades and no longer time here. ${fit.why}.`;
   }
 
   // the Paint tab: the brush chosen from BG1's tiles as the machine has them

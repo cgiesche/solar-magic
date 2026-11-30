@@ -575,7 +575,7 @@ patch "Nintendo Presents picture" is installed when a picture is first written �
 the community's patches of this screen use the same routine – and removed with the picture. Every picture after the
 first is written into the patch's data in place.
 
-Hook: `$0093EA` (7 bytes, `LDA #$01 : STA $0D9B : LDA #$20` in the game's setup of the screen, game mode 00: after the
+Hooks: `$00940F` for the timing (below), and `$0093EA` (7 bytes, `LDA #$01 : STA $0D9B : LDA #$20` in the game's setup of the screen, game mode 00: after the
 logo's graphics and the palette are uploaded, before the game's `JSR $93FD` writes the main and sub screen from X and
 Y). The routine does what the game did there, uploads the slots' files, the tilemap (LZ2, unpacked by the game's
 decompression at `$00B8DE` into its buffer `$7EAD00`) and the palette, sets BG1's tilemap and graphics addresses
@@ -596,8 +596,9 @@ Where it goes, learned by emulation (`tools/testpresentspicture.ts`):
 
 All of this the title screen's load writes anew: with a picture the title screen is the same machine as without –
 VRAM, CGRAM, the PPU's registers and RAM, byte for byte. (Layer 3's graphics at `$4000`–`$4FFF` are loaded once at
-power-on and `$2000`–`$2FFF` is never written by the load; the picture touches neither.) The time the logo shows and
-its sound are as before; the screen appears two frames later, the time the uploads take.
+power-on and `$2000`–`$2FFF` is never written by the load; the picture touches neither.) The time the logo shows –
+with the game's time and no fades – and its sound are as before; the screen appears two frames later, the time the
+uploads take.
 
 A picture is not made where the emulated game shows that it would not fit: a registered patch's code writes VRAM,
 CGRAM, OAM or the game's copies of OAM and the palette before the title screen loads (a larger logo, a palette or an
@@ -605,6 +606,38 @@ image of its own: the page names the patch), the game doesn't run its setup as f
 are not the game's. A patch of the sound's
 code alone is none of these. Installed after the picture, a patch that changes the hook's 7 bytes is refused as a
 conflict; one of the other places is not (the two were not tried together).
+
+**Timing.** The picture has a fade in, a time and a fade out, each in frames (0–255, 1–3600, 0–255), in the patch's
+data. The game shows the screen at once at full brightness, counts one byte of frames down (`$1DF5`, set from
+`$0093C6`) in its routine of game mode 01 (`$00940F`: `DEC $1DF5 : BNE + : JSR $B888 : INC $0100 : + RTS`), then
+unpacks GFX32 and GFX33 (`$00B888`: 38 frames in which the picture stands) and goes on to game mode 02, which fades
+the screen out, a step of brightness every two frames. A second hook, `$00940F` (5 bytes, `DEC $1DF5 : BNE +` →
+`JSL Tick : NOP`), puts the patch's count in the game's place:
+
+| | |
+|---|---|
+| Fade in | *n* frames: brightness (`$0DAE`) `⌊15·k/n⌋` in frame *k*; the first hook sets it to 0. 0: none, as the game |
+| Time | the frames at full brightness (16 bit in the data; the game's own byte is not read any more) |
+| the game's load | `Tick` returns behind the hook: `JSR $B888`, and with no fade out `INC $0100` – the game's own fade follows |
+| Fade out | *n* frames after the load: brightness `15 − ⌊14·k/n⌋`, down to 1; then `Tick` returns to the game's `INC $0100`, and game mode 02 takes the step to black and goes on as it does. 0: the game's own fade |
+
+`Tick` returns into the game's routine by changing its return address (to the `NOP`: the game goes on; to the `INC`;
+to the `RTS`) – in the bank the game runs the routine in, which is `$80` in the editor's image; the load alone is
+called with the `RTS`'s address pushed under the routine's. The brightness is computed with the console's multiplier
+and divider (`$4202`–`$4206`). The count is in `$1DF4`–`$1DF5` (the frames) and `$1DF6` (0 fading in, 1 the time, 2
+fading out): the game does not use them before the title screen's load, which writes them anew, and the patch leaves
+them at 0. With no fades and the game's time, every frame's brightness, the time the game mode lasts, the sound and
+the title screen after it are as without the patch; with fades the game mode lasts fade in + time + 38 + fade out − 1
+frames (the fade out's first frame is the load's last) and the title screen is the same machine still.
+
+The second hook is made only where the emulated game runs its count at `$00940F` while the screen shows, no
+registered patch's code writes the brightness or the count's RAM before the title screen loads, and the routine's 12
+bytes are the game's (*Intro Logo* by Roy hooks `$00940F`, *Mode 3/8bpp Nintendo Presents Screen* `$009414`, *No
+Title, No Intro, No Problems* `$009417`). Beside such a patch the picture is made without the timing – the time is the game's
+field, the page says why – and stays so until it is removed and made again. The time ends at a minute because the
+editor's emulator boots through the screen for every look at the game: its boot, the overworld's reset and a save's
+load give the game the picture's frames on top of their 2000 (`bootFrames`). The timing's bytes are not among the
+picture's own (`pictureDataMask`): after a change of them the page runs the game to the screen again.
 
 The editor's emulator draws a BG one line lower than the console (#570): there the picture starts at the screen's
 second line. The tilemap's last row, which the console never shows, is written as the first row upside down, so the
@@ -1157,7 +1190,8 @@ again.
 * `src/core/titlemovement.ts`: the title screen movement's run as recorded "SMWT" (Mario's position after every frame and
   how the run ended, for the sync check; the game reads none of it); test `tools/testtitlemovement.ts`.
 * `src/core/presentspicture.ts`: Nintendo Presents' picture "SMWI" (before the patch's routine, with the address of
-  its data: whether the logo shows, the slots' files, the tilemap's address, the palette); test
+  its data: whether the logo shows, the slots' files, the tilemap's address, the palette, whether the patch times
+  the screen, the fades and the time; the version byte is 2); test
   `tools/testpresentspicture.ts`.
 * `src/core/pkgreg.ts`, `src/ui/pkgtrack.ts`, `src/ui/packages.ts`: package registry "SMWK", observing,
   removing; the *Packages* tab.

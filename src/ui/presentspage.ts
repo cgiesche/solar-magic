@@ -7,7 +7,8 @@
 // the selected tile's fields (ADR 0015): its position, its tile chosen from the graphics file the tiles are from (as
 // VRAM has the file on this screen), its palette chosen from the sprite palettes, switches for the flips, the
 // priority and the graphics page. A field the game computes is shown without a field. Below them what is the whole
-// screen's: the time, with a button that plays the screen as the game shows it, the colours and the graphics file.
+// screen's: the time – with a picture whose patch times the screen its fades and its time (presentspicpage.ts) –, with
+// a button that plays the screen as the game shows it, the colours and the graphics file.
 //
 // While a tile is dragged, the picture is the game's with the dragged tiles drawn again where they go (the game's own
 // picture of it comes with the ROM edit).
@@ -377,11 +378,14 @@ export class PresentsPage {
     }
 
     out.push(h('div', { class: 'panel-title' }, 'Time'));
-    if (logo.time) {
+    const timed = this.picture.timeFields(), note = this.picture.timingNote();
+    if (timed) out.push(...timed); // (the picture's: its patch times the screen)
+    else if (logo.time) {
       const t = logo.time;
       out.push(row('Frames', 'The frames the game counts while the logo shows, before it goes on to the title screen (1–255; 60 frames are a second)',
         dec('time', t, 1, 255), h('span', { class: 'hint' }, `≈ ${(t.value / FPS).toFixed(1)} s`)));
     } else out.push(about('No time found: the game does not count a byte of the ROM down while the logo shows.'));
+    if (!timed && note) out.push(about(note));
     out.push(h('div', { class: 'prop game-field' }, h('label', null, 'Screen'), this.playButton));
 
     if (logo.colours.length) {
