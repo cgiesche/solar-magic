@@ -101,6 +101,7 @@ export class GameView {
       app,
       emulator: () => this.emulator(),
       shown: () => this.root.isConnected && this.tab === 'title',
+      page: () => this.tab === 'title',
       head: (state) => { this.head = state; if (this.tab === 'title') { this.surface.drop(); this.redraw(); } },
       frame: (frame) => this.showFrame(frame),
     });
@@ -190,7 +191,7 @@ export class GameView {
     this.title.textContent = border ? `${MAP_NAMES[map]} – overworld border` : tab === 'start' ? START_TAB.name : gameScreenKind(tab).name;
     this.menu = null;
     this.leavePresents();
-    if (!edited) { this.moves.leave(); this.moves.strip.hidden = true; }
+    if (!edited) this.moves.leave(); // (its timeline goes with it)
     if (border) {
       this.scroller.replaceChildren(this.border.root);
       this.side.replaceChildren(this.border.side);

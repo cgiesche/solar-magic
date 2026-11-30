@@ -22,6 +22,7 @@ export interface MovementHost {
   app: App;
   emulator(): LevelEmulator;
   shown(): boolean; // the title screen page is on screen
+  page(): boolean; // the title screen page is the game workspace's page (on screen or not): the timeline is its alone
   head(state: SnesState | null): void; // the picture is the game's at this machine state (null: as booted)
   frame(frame: Uint32Array): void; // a frame of the game running, to show
 }
@@ -251,7 +252,7 @@ export class MovementView {
       this.strip.hidden = true;
       return;
     }
-    this.strip.hidden = false;
+    this.strip.hidden = !this.host.page(); // (built also when another page ends a run here: playing from power-on)
     const btn = (label: string, title: string, run_: () => void, cls = '') => h('button', { class: cls, title, onclick: run_ }, label);
     // (first: they stay where they are when a note comes or goes)
     out.push(h('div', { class: 'game-move-buttons' }, ...(s
