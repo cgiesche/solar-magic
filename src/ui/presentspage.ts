@@ -24,6 +24,7 @@ import type { LevelEmulator } from '../core/levelemu.ts';
 import { gameScreenKind, type ReachedScreen } from '../core/pregame.ts';
 import type { PictureView } from '../core/presentsedit.ts';
 import { PictureEditor } from './presentspicpage.ts';
+import { isImageFile } from './presentsimport.ts';
 import { PAINT_HINT } from './brushsurface.ts';
 import { presentsLogo, sharing, moveLogoObj, objProps, propsByte, fileTileOf, tileNumberOf, writePresentsValue, PresentsPlay,
   type PresentsLogo, type PresentsValue, type LogoObj, type LogoMove, type ObjProps } from '../core/presents.ts';
@@ -81,6 +82,7 @@ export class PresentsPage {
       app: host.app, canvas: this.canvas, status: host.status,
       painting: () => this.tab !== 'logo' && !this.play && !this.drag,
       draw: () => { if (!this.play) this.draw(); },
+      logoOver: (px) => { if (this.logo) this.drawObjs(px, this.logo.objs.map((_, i) => i), (i) => this.at(this.logo!.objs[i])); },
       build: () => this.build(),
     });
     // (the canvas is in the marks' overlay, that in the brush's surface: the frames of both lie over it)
@@ -96,6 +98,26 @@ export class PresentsPage {
       if (this.tab === 'paint' ? this.picture.sheetStale(this.side) : !!this.sheetPixels && fillPixels(this.side.clientWidth, SHEET_COLS * 8) !== this.sheetPixels) this.build();
     })).observe(this.side);
     this.labelPlay();
+  }
+
+  // An image file dropped on the page – `area`: what the page is shown in – becomes the picture (presentsimport.ts);
+  // another file, or one dropped while another page is shown, is the editor's (a ROM).
+  takeDrops(area: HTMLElement[]): void {
+    const mark = area[0];
+    const image = (e: DragEvent) => { const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === 'file'); return items.length > 0 && items.every((i) => !i.type || i.type.startsWith('image/')); };
+    for (const el of area) {
+      el.addEventListener('dragover', (e) => { if (!this.host.shown() || !image(e)) return; e.preventDefault(); e.stopPropagation(); mark.classList.add('drop-target'); });
+      el.addEventListener('dragleave', (e) => { if (!area.some((a) => a.contains(e.relatedTarget as Node))) mark.classList.remove('drop-target'); });
+      el.addEventListener('drop', (e) => {
+        mark.classList.remove('drop-target');
+        const f = e.dataTransfer?.files[0];
+        if (!f || !this.host.shown() || !isImageFile(f)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.stopPlay();
+        this.picture.importImage(f);
+      });
+    }
   }
 
   // The page of the screen as reached: the logo learned, the picture and the side panel drawn. Throws what the
@@ -183,20 +205,24 @@ export class PresentsPage {
     const img = ctx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
     px.set(pic.frame);
     const m = this.drag?.move;
-    if (m && (m.dx || m.dy)) {
-      const rgba = cgramToRGBA(pic.cgram);
-      // (the first OBJ is in front: drawn last)
-      for (const i of this.movedWith(this.drag!.k).sort((a, b) => b - a)) {
-        const o = logo.objs[i], p = this.shownAt(i), pr = objProps(o.props.value), n = o.size;
-        for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-          const c = o.pix[(pr.flipY ? n - 1 - y : y) * n + (pr.flipX ? n - 1 - x : x)], sx = p.x + x, sy = p.y + y;
-          if (c && sx >= 0 && sx < W && sy >= 0 && sy < H) px[sy * W + sx] = rgba[OBJ_COLOURS + pr.palette * 16 + c];
-        }
-      }
-    }
+    if (m && (m.dx || m.dy)) this.drawObjs(px, this.movedWith(this.drag!.k), (i) => this.shownAt(i));
     ctx.putImageData(img, 0, 0);
     this.mark();
     this.picture.surface.frames();
+  }
+  // the logo's tiles `of` drawn into a picture of the screen, each where `at` says, in the colours the screen has
+  private drawObjs(px: Uint32Array, of: number[], at: (i: number) => { x: number; y: number }): void {
+    const pic = this.pic, logo = this.logo;
+    if (!pic || !logo) return;
+    const rgba = cgramToRGBA(pic.cgram);
+    // (the first OBJ is in front: drawn last)
+    for (const i of of.slice().sort((a, b) => b - a)) {
+      const o = logo.objs[i], p = at(i), pr = objProps(o.props.value), n = o.size;
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const c = o.pix[(pr.flipY ? n - 1 - y : y) * n + (pr.flipX ? n - 1 - x : x)], sx = p.x + x, sy = p.y + y;
+        if (c && sx >= 0 && sx < W && sy >= 0 && sy < H) px[sy * W + sx] = rgba[OBJ_COLOURS + pr.palette * 16 + c];
+      }
+    }
   }
   // the frames: the selected tile, and the tiles moving with the one under the mouse or dragged (on the logo's tab)
   private mark(): void {

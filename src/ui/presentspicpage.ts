@@ -8,6 +8,7 @@
 //   edit when the mouse is released. The brush's tiles are chosen from BG1's graphics as the machine has them – the
 //   logo's file, then the slots' – with palette, priority and flips (l3picker.ts, with 4bpp tiles).
 // - The palette: presentspalette.ts.
+// - The picture from an image file, chosen or dropped on the page: presentsimport.ts.
 // - The slots: a graphics file chosen for each from the files that fit, as a level's (gfxgallery.ts), with the way
 //   to the file in the graphics workspace; whether the logo shows over the picture; the picture removed.
 // - The timing (CONTEXT.md "Timing"), on the logo's tab where the game's time is without a picture: the fade in, the
@@ -37,6 +38,8 @@ import { BrushSurface, PAINT_HINT, PAINT_TITLE } from './brushsurface.ts';
 import { chooseFromGallery, type GalleryChoice } from './gfxgallery.ts';
 import { gfxName } from './gfx/map16tab.ts';
 import { PicturePalette } from './presentspalette.ts';
+import { openPictureImport, isImageFile, PICTURE_IMAGE_ACCEPT } from './presentsimport.ts';
+import { pickFile } from './platform.ts';
 
 const SHEET = 128; // the tile sheet's width in pixels
 const NEW_FILE = -2; // the gallery's "New ExGFX"
@@ -50,6 +53,7 @@ export interface PictureHost {
   status: (text: string) => void;
   painting: () => boolean; // the picture is what the mouse works on now (one of its tabs is open, nothing is played)
   draw: () => void; // the screen's picture changed (PictureEditor.view): to draw
+  logoOver: (px: Uint32Array) => void; // the logo's tiles drawn over a picture of the screen (an image's preview)
   build: () => void; // the side panel to build again
 }
 
@@ -203,6 +207,22 @@ export class PictureEditor {
     loadAsar().then(() => { if (this.emu === emu && app.rom === emu.rom && app.rom.gen === gen && !presentsPicture(app.rom)) put(); else toast('The ROM changed meanwhile: no picture was made.'); done(); },
       (e) => { toast(`The assembler did not load (${message(e)}): no picture was made.`, 'error'); done(); });
   }
+  // The picture from an image file (presentsimport.ts): the dialog that shows what the image becomes and writes it –
+  // for the file given (one dropped on the page) or one chosen. Whether the file was taken: one that is no image is not.
+  importImage(given?: File): boolean {
+    const emu = this.emu, state = this.state, host = this.host;
+    if (!emu || !state || emu.rom !== host.app.rom || (given && !isImageFile(given))) return false;
+    this.leave();
+    void (async () => {
+      const file = given ?? await pickFile(PICTURE_IMAGE_ACCEPT);
+      if (file && this.emu === emu && this.state === state) await openPictureImport({ app: host.app, emu, state, logoOver: host.logoOver }, file);
+    })().catch((e) => toast(message(e), 'error'));
+    return true;
+  }
+  private importButton(): HTMLElement {
+    return h('button', { title: 'An image file (PNG and what else the browser reads; 256×224 pixels or smaller) becomes the picture: its colours reduced to 8 palettes of 15, its tiles written to new ExGFX files, shown before it is written. An image dropped on this page does the same.',
+      onclick: () => { this.importImage(); } }, 'Picture from an image …');
+  }
   private remove(): void {
     const app = this.host.app;
     try { app.romEdit('Nintendo Presents: picture removed', () => removePicture(app.rom)); } catch (e) { toast(message(e), 'error'); }
@@ -236,7 +256,9 @@ export class PictureEditor {
     return [h('div', { class: 'panel-title' }, 'Picture'),
       this.about('The game\'s screen is empty but for the logo. A picture gives it a background as a level has one: graphics files in seven slots, a palette of its own and a tilemap of 32×28 tiles, painted here.'),
       this.about(`The first picture installs a patch of the editor's (“${PICTURE_PATCH_NAME}”), which draws it; “Remove the picture” takes both out again.`),
-      h('div', { class: 'prop game-field' }, make, this.busy ? h('span', { class: 'hint' }, this.busy) : null)];
+      h('div', { class: 'prop game-field' }, make, this.busy ? h('span', { class: 'hint' }, this.busy) : null),
+      this.about('Or the picture is made from an image file – chosen here or dropped on the page:'),
+      h('div', { class: 'prop game-field' }, this.importButton())];
   }
 
   // The section "Time" of the logo's tab with a picture whose patch times the screen: the fade in, the time and the
@@ -308,6 +330,9 @@ export class PictureEditor {
       out.push(h('div', { class: 'prop game-field', title: `Slot ${k + 1}: the tilemap's tiles ${range}` }, h('label', null, `Slot ${k + 1}`, h('span', { class: 'hint mono' }, ` ${range}`)), file,
         h('button', { title: `Choose slot ${k + 1}'s graphics file`, onclick: () => void this.chooseSlot(k) }, 'Choose …')));
     });
+    out.push(h('div', { class: 'panel-title' }, 'From an image'),
+      this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written.'),
+      h('div', { class: 'prop game-field' }, this.importButton()));
     out.push(h('div', { class: 'panel-title' }, 'Logo'),
       h('div', { class: 'prop game-field' }, checkbox('The logo shows over the picture', 'Off: the picture alone – the logo\'s tiles are not drawn (the game still plays its sound and waits its time)', pic.logo,
         (on) => { this.edit(on ? 'logo over the picture' : 'picture without the logo', (p) => { p.logo = on; }); })),

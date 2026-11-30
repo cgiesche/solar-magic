@@ -404,6 +404,14 @@ canvas.presents-palettes { width: 100%; height: auto; aspect-ratio: 3 / 1; }
 .presents-pal .pt-sw { width: auto; height: auto; aspect-ratio: 1; }
 .presents-pal-tools { flex-wrap: wrap; }
 .presents-box { margin: 4px 8px; }
+.presents-import { display: flex; flex-direction: column; gap: 10px; max-width: 1060px; }
+.presents-import-views { display: flex; flex-wrap: wrap; gap: 12px; }
+/* (the two pictures beside each other, at most twice their size and no higher than a part of the window, so that the numbers below are seen) */
+.presents-import-views figure { margin: 0; flex: 1 1 256px; min-width: 0; max-width: min(512px, 46vh); }
+.presents-import-views canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--border) 0% 50%) 0 0 / 16px 16px; }
+.presents-import-facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.presents-import-options { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.presents-import-back { flex: none; width: 18px; height: 18px; }
 .presents-side .game-field .pt-slider { min-width: 0; }
 .presents-paint > .row, .presents-paint > .hint { padding: 2px 8px; flex-wrap: wrap; }
 .game-play-saves { display: inline-flex; align-items: center; gap: 4px; }
