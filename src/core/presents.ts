@@ -17,7 +17,7 @@ import { pictureTile, PRESENTS_TICK, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_CO
 
 const RUN_FRAMES = 900; // from power-on until the game is past Nintendo Presents
 const OBJ_SIZES = [[8, 16], [8, 32], [8, 64], [16, 32], [16, 64], [32, 64], [16, 32], [16, 32]]; // by OBSEL's bits 5–7
-const W = 256, H = 224, FULL = 0x0f; // the screen; INIDISP with the screen on at full brightness
+const W = 256, H = 224, FULL = 0x0f, BLANK = 0x80; // the screen; INIDISP with the screen on at full brightness, and its bit of the screen off
 const SHEET_COLS = 16; // a graphics file's tiles in a row, as its sheet is shown
 
 // The game's Nintendo Presents as a picture: `game` (the clean game's image) emulated from power-on. Throws where
@@ -91,12 +91,15 @@ function shownObjs(s: Snes, col: Uint8Array): Int8Array {
 }
 
 // The screen played as the game shows it: the way to it run on a machine of its own, a frame at a time, drawn – from
-// the way's start (power-on) until the game has left the screen's game mode. For its time: nothing is skipped.
+// the way's start (power-on) until the screen is black after it: the game has left the screen's game mode and the
+// display's brightness is 0 or the display off (the fade to black is the next game mode's, in the clean game all of
+// it; then the display goes off for the title screen's load). For its time: nothing is skipped.
 export class PresentsPlay {
   readonly ppu: PPU;
   frames = 0; // the frames run
   shown = 0; // of them in the screen's game mode
-  ended = false; // the game has left the screen
+  fading = 0; // of them after it, until the screen was black (the last of them is the black one)
+  ended = false; // the game has left the screen and the screen is black
   private s: Snes;
   private screen: ReachedScreen;
   constructor(emu: LevelEmulator, screen: ReachedScreen) {
@@ -112,15 +115,22 @@ export class PresentsPlay {
     this.ppu = new PPU(s);
     s.ppu = this.ppu;
   }
-  // One frame (ppu.frame: its picture); false: the game has left the screen, or never got there – nothing was run.
+  // One frame (ppu.frame: its picture); false: the play has ended – the screen is black after the game left it, or
+  // the game never got there –, nothing was run.
   frame(): boolean {
     const s = this.s;
     if (this.ended) return false;
+    // (a frame is drawn with the display as the frame before left it: black is the frame after the register says so)
+    const inidisp = s.ppuRegs[0x00], black = !!(inidisp & BLANK) || !(inidisp & FULL);
     s.joy1 = this.screen.path!.pad[this.frames] ?? 0;
     s.runFrame();
     this.frames++;
-    if (s.wram[RAM.gameMode] === this.screen.mode) this.shown++;
-    else if (this.shown || this.frames >= RUN_FRAMES) this.ended = true;
+    if (s.wram[RAM.gameMode] === this.screen.mode && !this.fading) this.shown++;
+    else if (this.shown) {
+      this.fading++;
+      if (black) this.ended = true;
+    }
+    if (this.frames >= RUN_FRAMES + this.shown) this.ended = true;
     return true;
   }
 }

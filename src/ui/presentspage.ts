@@ -132,7 +132,7 @@ export class PresentsPage {
   // ---- the screen played ----
   private labelPlay(): void {
     this.playButton.replaceChildren(...(this.play ? ['Stop'] : iconLabel('play', 'Play')));
-    this.playButton.title = this.play ? 'Stop (Esc): back to the picture' : 'Plays the screen as the game shows it from power-on, in its time, until the game goes on to the title screen (without sound)';
+    this.playButton.title = this.play ? 'Stop (Esc): back to the picture' : 'Plays the screen as the game shows it from power-on, in its time, until it has faded to black (without sound)';
   }
   private startPlay(): void {
     if (!this.emu || !this.screen || this.play) return;
@@ -169,11 +169,11 @@ export class PresentsPage {
       const ctx = this.canvas.getContext('2d')!, img = ctx.createImageData(W, H);
       new Uint32Array(img.data.buffer).set(p.run.ppu.frame);
       ctx.putImageData(img, 0, 0);
-      this.host.status(`Playing: frame ${p.run.frames} from power-on${p.run.shown ? `, ${p.run.shown} on the screen` : ''} · Esc stops`);
+      this.host.status(`Playing: frame ${p.run.frames} from power-on${p.run.shown ? `, ${p.run.shown} on the screen` : ''}${p.run.fading ? ', fading to black' : ''} · Esc stops`);
     }
     if (p.run.ended) {
       const r = p.run;
-      this.stopPlay(r.shown ? `Played: the game was on this screen for ${r.shown} frames (${(r.shown / FPS).toFixed(1)} s), ${r.frames} frames from power-on to the title screen's load`
+      this.stopPlay(r.shown ? `Played: the game was on this screen for ${r.shown} frames (${(r.shown / FPS).toFixed(1)} s) and black ${r.fading} frames after it; ${r.frames} frames from power-on`
         : 'Played: the game did not get to this screen');
       return;
     }

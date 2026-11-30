@@ -71,14 +71,31 @@ const logoCells = (g: GamePicture) => [...g.tilemap].flatMap((e, i) => ((e & PIC
   const rom = new Rom(base.slice()), emu = new LevelEmulator(rom), pr = reachScreens(emu).find((s) => s.id === 'presents')!;
   const play = new PresentsPlay(emu, pr), at = rom.data.slice();
   let lit = 0;
-  while (play.frame()) if (play.ppu.frame.some((c) => (c & 0xffffff) === 0xffffff)) lit++;
+  // (the brightest pixel of every frame once the game has left the screen's game mode: the fade to black)
+  const brightest = (f: Uint32Array) => f.reduce((m, c) => Math.max(m, c & 0xff), 0);
+  const fade: number[] = [];
+  while (play.frame()) { if (play.ppu.frame.some((c) => (c & 0xffffff) === 0xffffff)) lit++; if (play.fading) fade.push(brightest(play.ppu.frame)); }
   check(play.ended && play.shown > 0x40 && play.frames > play.shown && lit >= 0x40 && !play.frame(), `played: ${play.frames} frames, ${play.shown} on the screen, the logo white in ${lit}`);
+  // (#574) the play goes on after the game mode until the screen is black: the game's fade, a step every two frames
+  const falls = (f: number[]) => f.every((v, i) => !i || v <= f[i - 1]);
+  // (the emulator's PPU draws brightness 0 as a sixteenth, not as black: the last frame is that)
+  const DARK = 16;
+  check(play.fading === fade.length && fade.length >= 28 && fade[0] > 200 && fade[fade.length - 1] <= DARK && fade.slice(0, -1).every((v) => v > DARK) && falls(fade) && new Set(fade).size >= 15
+    && play.frames >= play.shown + play.fading,
+    `it goes on after the screen's game mode until the screen is black: ${play.fading} frames of the game's fade, ${new Set(fade).size} steps of brightness, the last frame the display at brightness 0`);
   check(same(rom.data, at), 'the play left the ROM as it was');
   // the time is the play's: shorter by what was taken off
   changePicture(rom, (p) => { p.time = 0x18; });
   const pr2 = gameScreens(emu).find((s) => s.id === 'presents')!, after = new PresentsPlay(emu, pr2);
   while (after.frame());
   check(play.shown - after.shown === 0x40 - 0x18, `the time written: the play is ${play.shown - after.shown} frames shorter`);
+  // with a fade out of the picture's: its frames are the game mode's, its last steps the next one's – played to black too
+  changePicture(rom, (p) => { p.fadeOut = 20; });
+  const pr3 = gameScreens(emu).find((s) => s.id === 'presents')!, faded = new PresentsPlay(emu, pr3), fade2: number[] = [];
+  let last = 0;
+  while (faded.frame()) { last = brightest(faded.ppu.frame); if (faded.fading) fade2.push(last); }
+  check(faded.shown - after.shown === 19 && faded.fading > 0 && faded.fading < play.fading && last <= DARK && fade2.slice(0, -1).every((v) => v > DARK) && falls(fade2),
+    `a fade out of 20 frames: ${faded.shown - after.shown} frames more in the screen's game mode (the game leaves it in the fade's last), then ${faded.fading} until it is black`);
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }
