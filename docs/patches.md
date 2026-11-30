@@ -584,7 +584,11 @@ for the logo's tiles at columns 12–19 of rows 14–15; and the palette, the 8 
 with the back area colour black. The time is the frames the game was seen to count (64), with no fades. All of it is
 kept in the ROM a second time (a block of its own, LZ2: the file, the tilemap, the palette, the time; only the
 editor reads it), from which "Reset to the game's logo" writes the picture again – into a graphics file that still
-has the logo's tiles, else a new one; a file drawn over and the files of an imported image are left in the ROM.
+has the logo's tiles, else a new one. The graphics files a picture replaced or reset leaves – a logo's file drawn
+over, an imported image's – are removed from the ROM in the same edit where nothing else is known to use them and
+the page's dialog says so (`src/core/presentsedit.ts` `pictureFilesLeft`: no level's and no submap's graphics slot has
+the file and no package brought it; code that loads a file by its number is not looked into, hence the question);
+the others stay in the ROM.
 With that picture the screen is the game's: emulated from power-on, every frame until the title screen's load is,
 pixel for pixel, the frame the same ROM without the patch shows, in the same frame, with the same sound and the same
 machine on the title screen (`tools/testpresentspicture.ts`).

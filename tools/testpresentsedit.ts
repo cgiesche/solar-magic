@@ -10,9 +10,12 @@ import { gameScreens } from '../src/core/pregame.ts';
 import { presentsPicture, writePicture, pictureTile, emptyPicture, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE,
   PICTURE_SLOTS, SLOT_BYTES, SLOT_TILES, pictureDataMask, type PresentsPicture } from '../src/core/presentspicture.ts';
 import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
-  importPicture, importFileNumbers, pictureFiles } from '../src/core/presentsedit.ts';
+  importPicture, importFileNumbers, pictureFiles, pictureFilesLeft, pictureFileUsers, resetToLogo } from '../src/core/presentsedit.ts';
 import { reducePicture, reducedImage, reducedFiles } from '../src/core/picturereduce.ts';
 import { GFX_NONE } from '../src/core/patches.ts';
+import { assignSlot } from '../src/core/gfxslots.ts';
+import { assignSubmapSlot } from '../src/core/submapgfx.ts';
+import { setGfxName, gfxUserName } from '../src/core/gfxnames.ts';
 import { palFileBytes, palFileColours, gradient } from '../src/core/palfile.ts';
 import { editorImage } from './fixture.ts';
 
@@ -171,13 +174,13 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   const reserved = keptGameColours(emu);
   const r = reducePicture(rgba, { reserved }), image = reducedImage(r);
   check(!r.exact && r.counts.files >= 2, `an image of ${r.counts.colours} colours reduced: ${r.counts.used} colours, ${r.counts.tiles} tiles in ${r.counts.files} files`);
-  const nums = importFileNumbers(rom, r.counts.files, false);
+  const nums = importFileNumbers(rom, r.counts.files);
   check(nums.every((n) => !hasGfx(rom, n)) && new Set(nums).size === nums.length, `its files take free ExGFX numbers: ${nums.map((n) => n.toString(16)).join(', ')}`);
   check(same(pictureFiles(rom), [logoFile]), 'the picture\'s files to begin with: the logo\'s');
-  const done = importPicture(rom, r, { over: false });
+  const done = importPicture(rom, r, { remove: false });
   const pic = presentsPicture(rom);
   check(same(done.files, nums) && same(pic.slots.slice(0, nums.length), nums) && pic.slots.slice(nums.length).every((n) => n === GFX_NONE) && hasGfx(rom, logoFile) && !nums.includes(logoFile),
-    'written: the files in the first slots, the others empty; the logo\'s file stays in the ROM');
+    'written without removing: the files in the first slots, the others empty; the logo\'s file stays in the ROM');
   check(reducedFiles(r).every((f, k) => same(gfxBytes(rom, nums[k])!.data, f)), 'the graphics files are the image\'s tiles');
   check(same(pic.palette, r.palette) && pic.time === 0x40 && pic.fadeIn === 0 && pic.fadeOut === 0, 'the palette is the image\'s; the time is the game\'s');
   const view = pictureView(emu, presents(emu).state);
@@ -192,16 +195,44 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   check(r2.exact && r2.counts.files === 1, 'an image of two colours fits, in one file');
   check(same(pictureFiles(rom), nums), 'the picture\'s files');
   const romN = new Rom(rom.data.slice());
-  const beside = importPicture(romN, r2, { over: false });
-  check(beside.files.length === 1 && !nums.includes(beside.files[0]) && nums.every((n, k) => same(gfxBytes(romN, n)!.data, reducedFiles(r)[k])), `replaced with new files: ${beside.files[0].toString(16)} – the files of the picture before stay as they were`);
-  const over = importPicture(rom, r2, { over: true });
+  const beside = importPicture(romN, r2, { remove: false });
+  check(beside.files.length === 1 && !nums.includes(beside.files[0]) && beside.removed.length === 0 && nums.every((n, k) => same(gfxBytes(romN, n)!.data, reducedFiles(r)[k])), `replaced without removing: a new file ${beside.files[0].toString(16)} – the files of the picture before stay as they were`);
+  // (#577) the files of the picture replaced that nothing else uses are removed with it – one a level has in a slot stays
+  check(same(pictureFilesLeft(rom).free, nums) && pictureFilesLeft(rom).used.length === 0 && same(pictureFilesLeft(rom, [nums[0]]).free, nums.slice(1)) && pictureFileUsers(rom, nums[0]).length === 0,
+    'the files the picture would leave: its own, which nothing else uses');
+  const romU = new Rom(rom.data.slice());
+  assignSlot(romU, 0x105, 'FG3', nums[1]);
+  assignSubmapSlot(romU, 2, 'FG2', nums[1]);
+  const leftU = pictureFilesLeft(romU);
+  check(same(leftU.free, nums.filter((n) => n !== nums[1])) && leftU.used.length === 1 && leftU.used[0].file === nums[1] && leftU.used[0].users.join() === 'level 105 (FG3),submap 2 (FG2)',
+    `one of them in a level's and a submap's slot: not among them – ${leftU.used[0]?.users.join(', ')}`);
+  setGfxName(romU, nums[0], 'Mine');
+  const usedBefore = gfxBytes(romU, nums[1])!.data.slice(), doneU = importPicture(romU, r2, { remove: true });
+  check(same(doneU.removed, leftU.free) && doneU.files.length === 1 && doneU.files[0] === nums[0] && same(gfxBytes(romU, nums[0])!.data, reducedFiles(r2)[0]) && gfxUserName(romU, nums[0]) === null
+    && same(gfxBytes(romU, nums[1])!.data, usedBefore) && nums.slice(2).every((n) => !hasGfx(romU, n)) && !presentsPicture(romU).slots.includes(nums[1]),
+    'replaced with removing: the files nothing else uses are gone – the image\'s file under the first one\'s number, its name gone with it –, the one the level uses is left as it was');
+  const blocks = rom.scanRats().length, over = importPicture(rom, r2, { remove: true });
   const pic2 = presentsPicture(rom);
-  check(over.files.length === 1 && over.files[0] === nums[0] && same(gfxBytes(rom, nums[0])!.data, reducedFiles(r2)[0]) && hasGfx(rom, nums[1]), 'replaced over its files: the first one written over, the others left');
+  check(same(over.removed, nums) && over.files.length === 1 && over.files[0] === nums[0] && same(gfxBytes(rom, nums[0])!.data, reducedFiles(r2)[0]) && nums.slice(1).every((n) => !hasGfx(rom, n)) && rom.scanRats().length === blocks - (nums.length - 1),
+    `replaced with removing, nothing else using them: ${nums.length} files removed, one written – ${nums.length - 1} blocks fewer in the ROM`);
   check(pic2.fadeIn === 20 && pic2.time === 300 && pic2.fadeOut === 30 && pic2.slots[0] === nums[0] && pic2.slots.slice(1).every((n) => n === GFX_NONE), 'the picture replaced keeps its timing; the slots it does not need are empty');
   const view2 = pictureView(emu, presents(emu).state), image2 = reducedImage(r2);
   let off2 = 0;
   for (let y = 0; y < 224; y++) for (let x = 0; x < 256; x++) if (view2.frame[y * 256 + x] !== snesColorToRGBA(image2[y * 256 + x])) off2++;
   check(off2 === 0, `the game shows it, every pixel the image's: nothing of the game's logo is over it (${off2} pixels differ)`);
+  // reset to the game's logo: the image's file removed with it, or left; the logo's own file is never removed
+  const romK = new Rom(rom.data.slice()), kept = resetToLogo(romK);
+  check(kept.removed.length === 0 && hasGfx(romK, nums[0]) && kept.file === logoFile && !kept.made, 'reset to the game\'s logo without removing: the image\'s file stays, the logo\'s is the one the ROM still had');
+  const gone = resetToLogo(rom, { remove: true }), pic3 = presentsPicture(rom);
+  check(same(gone.removed, [nums[0]]) && !hasGfx(rom, nums[0]) && gone.file === logoFile && !gone.made && pic3.slots[0] === logoFile && pic3.time === 300 && same(pic3.tilemap, presentsPicture(new Rom(base.slice())).tilemap),
+    'reset with removing: the image\'s file is gone, the picture the game\'s logo in its file, the timing kept');
+  const again = resetToLogo(rom, { remove: true });
+  check(again.removed.length === 0 && hasGfx(rom, logoFile), 'reset again: nothing to remove – the logo\'s file is the picture\'s');
+  // the logo's file drawn over, then reset with removing: the file drawn is removed, the logo in a new one under its number
+  importGfxFile(rom, logoFile, gfxBytes(rom, logoFile)!.data.map((v, i) => v ^ (i & 0xff)));
+  const drawn = resetToLogo(rom, { remove: true });
+  check(same(drawn.removed, [logoFile]) && drawn.made && drawn.file === logoFile && same(rom.data, new Rom(base.slice()).data) === false && presentsPicture(rom).slots[0] === logoFile,
+    'the logo\'s file drawn over and reset with removing: the drawn file removed, the logo\'s tiles written anew under its number');
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }

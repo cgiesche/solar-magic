@@ -523,9 +523,9 @@ export function gfxNumberProblem(n: number, f: GfxFileKind & { game?: boolean } 
   return null;
 }
 // the first number of `range` that is free and not taken by `taken` (ExGFX: 80 on first, as Lunar Magic
-// suggests, then 32-7F), -1: none left
-export function freeGfx(rom: Rom, taken: Set<number>, range: GfxRange = 'exgfx'): number {
-  const free = (i: number) => !gfxNumberProblem(i) && !taken.has(i) && !gfxEntry(rom, i);
+// suggests, then 32-7F), -1: none left; `freed`: numbers of files taken to be free (about to be removed)
+export function freeGfx(rom: Rom, taken: Set<number>, range: GfxRange = 'exgfx', freed?: Set<number>): number {
+  const free = (i: number) => !gfxNumberProblem(i) && !taken.has(i) && (!gfxEntry(rom, i) || !!freed?.has(i));
   const order = range === 'asIs' ? [[AS_IS_FIRST, GFX_FILES]] : [[0x80, AS_IS_FIRST], [VANILLA_GFX, 0x80]];
   for (const [from, to] of order) for (let i = from; i < to; i++) if (free(i)) return i;
   return -1;

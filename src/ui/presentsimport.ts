@@ -7,8 +7,8 @@
 //
 // Asked in the dialog: the back area colour (the image's most frequent colour, black or the present picture's – to
 // begin with the first, black for an image with transparent pixels), and whether the present picture's graphics files
-// are written over (else they stay in the ROM and new ones are made: what else uses a file is not known here, so
-// none is removed).
+// that nothing else uses are removed from the ROM in the same edit (to begin with: yes – they are named, and so are
+// those that stay because a level, a submap or a package has them: core/presentsedit.ts pictureFilesLeft).
 //
 // The picture shown is the reduction's result, drawn here (reducedImage): the game is not run for it. (Once written
 // the page shows the game's own.)
@@ -17,10 +17,9 @@ import type { App } from './app.ts';
 import { h, modal, toast, checkbox, select } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import { presentsPicture, PICTURE_SLOTS } from '../core/presentspicture.ts';
-import { keptGameColours, importPicture, importFileNumbers, pictureFiles } from '../core/presentsedit.ts';
+import { keptGameColours, importPicture, importFileNumbers, pictureFilesLeft } from '../core/presentsedit.ts';
 import { reducePicture, reducedImage, placeImage, REDUCE_W as W, REDUCE_H as H, REDUCE_COLS, REDUCE_ROWS, type Reduced } from '../core/picturereduce.ts';
 import { snesColorToRGBA } from '../core/gfx.ts';
-import { hasGfx } from '../core/gfxfiles.ts';
 import { gfxName } from './gfx/map16tab.ts';
 import { htmlOf } from './coloredit.ts';
 
@@ -61,13 +60,13 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
   } catch (e) { toast(`${message(e).replace(/\.$/, '')}. Nothing was written.`, 'error'); return; }
   // (the file was read meanwhile)
   if (app.rom !== rom || rom.gen !== gen) { toast('The ROM changed meanwhile: the image was not taken.', 'error'); return; }
-  const reserved = keptGameColours(emu), old = pictureFiles(rom);
+  const reserved = keptGameColours(emu), left = pictureFilesLeft(rom);
   // The back area colour to begin with: the image's most frequent colour, which then costs its tiles no palette entry
   // – but black, the game's own, for an image with transparent pixels (a smaller one has them around it): they show
   // the back area colour, and a colour of the image there would swallow the image's own pixels of it.
   let open = false;
   for (let i = 3; i < placed.rgba.length && !open; i += 4) open = placed.rgba[i] < 128;
-  let backFrom = open ? BACK_BLACK : BACK_IMAGE, over = false;
+  let backFrom = open ? BACK_BLACK : BACK_IMAGE, remove = true;
   let r: Reduced | null = null, problem = '';
 
   const body = h('div', { class: 'presents-import' });
@@ -83,9 +82,10 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
     if (app.rom !== rom || rom.gen !== gen) { toast('The ROM changed meanwhile: no picture was written.', 'error'); return true; }
     const res = r;
     try {
-      let files: number[] = [];
-      app.romEdit(`Nintendo Presents: picture from ${file.name}`, () => { files = importPicture(rom, res, { over }).files; });
-      toast(`Nintendo Presents shows ${file.name}: ${count(res.counts.tiles, 'tile')} in ${files.map(gfxName).join(', ')}. Ctrl+Z undoes it as one step.`);
+      let files: number[] = [], removed: number[] = [];
+      app.romEdit(`Nintendo Presents: picture from ${file.name}`, () => { ({ files, removed } = importPicture(rom, res, { remove })); });
+      const gone = removed.filter((n) => !files.includes(n));
+      toast(`Nintendo Presents shows ${file.name}: ${count(res.counts.tiles, 'tile')} in ${files.map(gfxName).join(', ')}.${gone.length ? ` Removed: ${gone.map(gfxName).join(', ')}.` : ''} Ctrl+Z undoes it as one step.`);
     } catch (e) { toast(message(e), 'error'); return false; }
     return true;
   };
@@ -98,7 +98,7 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
     try {
       r = reducePicture(placed.rgba, { reserved, back: backFrom === BACK_BLACK ? 0 : backFrom === BACK_PICTURE ? had.palette[0] : null });
       if (r.counts.files > PICTURE_SLOTS) throw new Error(`The image needs ${r.counts.files} graphics files: the picture has ${PICTURE_SLOTS} slots`);
-      nums = importFileNumbers(rom, r.counts.files, over);
+      nums = importFileNumbers(rom, r.counts.files, remove ? left.free : []);
     } catch (e) { problem = message(e); }
     button.disabled = !r || !!problem;
     if (!r) { body.replaceChildren(h('div', { class: 'warn-box' }, problem)); return; }
@@ -117,19 +117,24 @@ export async function openPictureImport(host: PictureImportHost, file: File): Pr
       ...(c.transparent ? [`${count(c.transparent, 'transparent pixel')} ${c.transparent === 1 ? 'shows' : 'show'} the back area colour.`] : []),
       `${count(c.tiles, 'different tile')} (the same and flipped ones stored once) in ${count(c.files, 'graphics file')} of 128 tiles: ${c.files} of the picture's ${PICTURE_SLOTS} slots, ${c.palettes} of its 8 palettes.`,
     ];
-    const fileList = nums.map((n) => `${gfxName(n)}${hasGfx(rom, n) ? ' (written over)' : ' (new)'}`).join(', ');
-    const left = old.filter((n) => !nums.includes(n));
+    const freed = remove ? left.free : [];
+    const fileList = nums.map((n) => `${gfxName(n)}${freed.includes(n) ? ' (new, under the number of a file removed)' : ' (new)'}`).join(', ');
+    const stay = remove ? [] : left.free;
+    const files = (n: number[]) => `${n.length === 1 ? 'file' : 'files'} ${n.map(gfxName).join(', ')}`;
     const written: string[] = [
       `Written as one ROM edit: ${fileList}; the picture's palette, tilemap and slots.`,
-      `The picture there now is replaced – all of its tilemap, palette and slots; its fades and time stay.${left.length ? ` Its graphics ${left.length === 1 ? 'file' : 'files'} ${left.map(gfxName).join(', ')} ${left.length === 1 ? 'stays' : 'stay'} in the ROM, no longer in a slot: removed in the graphics workspace where nothing else uses ${left.length === 1 ? 'it' : 'them'}.` : ''}`,
+      'The picture there now is replaced – all of its tilemap, palette and slots; its fades and time stay.',
+      ...(freed.length ? [`Its graphics ${files(freed)} ${freed.length === 1 ? 'is' : 'are'} removed from the ROM: nothing else uses ${freed.length === 1 ? 'it' : 'them'}. Ctrl+Z brings ${freed.length === 1 ? 'it' : 'them'} back with the picture.`] : []),
+      ...(stay.length ? [`Its graphics ${files(stay)} ${stay.length === 1 ? 'stays' : 'stay'} in the ROM, in no slot of anything.`] : []),
+      ...left.used.map((u) => `Its graphics file ${gfxName(u.file)} stays in the ROM: ${u.users.slice(0, 4).join(', ')}${u.users.length > 4 ? ` and ${u.users.length - 4} more` : ''} ${u.users.length === 1 ? 'uses' : 'use'} it.`),
       ...(reserved.length ? [`Colour${reserved.length === 1 ? '' : 's'} ${reserved.map((i) => `$${i.toString(16).toUpperCase().padStart(2, '0')}`).join(', ')} ${reserved.length === 1 ? 'is' : 'are'} left out: the game writes ${reserved.length === 1 ? 'it' : 'them'} itself on this screen.`] : []),
     ];
     const backSel = select([[BACK_IMAGE, 'the image\'s most frequent colour'], [BACK_BLACK, 'black'], [BACK_PICTURE, 'the present picture\'s']], backFrom, (v) => { backFrom = v; build(); });
     const options: HTMLElement[] = [
       h('div', { class: 'row', title: 'The colour behind every tile: transparent pixels show it, and so does the screen around an image smaller than it. Pixels of this colour cost their tile no palette entry. To begin with: the image\'s most frequent colour; black for an image with transparent pixels.' },
         h('label', null, 'Back area colour'), backSel, h('span', { class: 'pt-sw presents-import-back', style: `background:${htmlOf(back)}` })),
-      ...(old.length ? [checkbox(`Write over the present picture's graphics files (${old.map(gfxName).join(', ')})`,
-        'On: the image\'s tiles are written into the files the picture has now, as many as it needs; anything else that uses these files (a level, the overworld) shows the new tiles. Off: new ExGFX files; the present ones stay in the ROM as they are.', over, (on) => { over = on; build(); })] : []),
+      ...(left.free.length ? [checkbox(`Remove the present picture's graphics ${left.free.length === 1 ? 'file' : 'files'} ${left.free.map(gfxName).join(', ')}, which nothing else uses`,
+        'On: these files are removed from the ROM in the same edit – Ctrl+Z brings them back with the picture –, their numbers free again. Looked through for another use: every level\'s and submap\'s graphics slots and the packages; code of your own that loads a file by its number is not seen. Off: they stay in the ROM, no longer in a slot.', remove, (on) => { remove = on; build(); })] : []),
     ];
     body.replaceChildren(
       h('div', { class: 'presents-import-views' },

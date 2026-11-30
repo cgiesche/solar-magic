@@ -2,8 +2,8 @@
 // without the DOM: what the emulated game says of the screen, kept while the ROM bytes it read are as they were (the
 // colours the game writes itself); the picture as the game draws it, with a picture not written yet in its place (a
 // stroke being painted, a colour being dragged, a picture about to be imported); the cells of the tilemap on the
-// screen; the brush put on the tilemap and taken from it; a change of the picture written; and a picture written from
-// an image (picturereduce.ts).
+// screen; the brush put on the tilemap and taken from it; a change of the picture written; the graphics files a
+// picture replaced leaves, with what else uses them; and a picture written from an image (picturereduce.ts).
 
 import type { LevelEmulator } from './levelemu.ts';
 import type { Rom } from './rom.ts';
@@ -11,11 +11,15 @@ import type { SnesState } from './snes.ts';
 import type { LeftOut } from './bootsnapshot.ts';
 import { PPU } from './ppu.ts';
 import { holds, type RomReads } from './romdeps.ts';
-import { presentsPicture, writePicture, gameColours, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
+import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
   PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS, SLOT_TILES, type PresentsPicture } from './presentspicture.ts';
 import { reducedFiles, WORD, type Reduced } from './picturereduce.ts';
-import { GFX_NONE, freeGfx } from './patches.ts';
-import { importGfxFile } from './gfxfiles.ts';
+import { GFX_NONE, VANILLA_GFX, SUBMAPS, LEVEL_GFX_ENTRIES, freeGfx } from './patches.ts';
+import { importGfxFile, removeGfx } from './gfxfiles.ts';
+import { gfxUserName, setGfxNames } from './gfxnames.ts';
+import { gfxUsage } from './levelusage.ts';
+import { submapSlots } from './submapgfx.ts';
+import { listPackages } from './pkgreg.ts';
 
 const W = 256, H = 224;
 
@@ -136,19 +140,66 @@ export function changePicture(rom: Rom, change: (pic: PresentsPicture) => void):
   return pic;
 }
 
+// ---- the graphics files a picture leaves ----
+// What else the editor knows to use graphics file `num`, in words: the levels and the submaps with it in a graphics
+// slot, the package that brought it. (Not all there is: code that loads a file by its number – a patch's, a
+// sprite's – is not looked into. So a file without a user here is removed only where the page said so, in a ROM
+// edit that undo takes back – pictureFilesLeft.)
+export function pictureFileUsers(rom: Rom, num: number): string[] {
+  const hex = (n: number, d: number) => n.toString(16).toUpperCase().padStart(d, '0');
+  const levels = gfxUsage(rom, Array.from({ length: LEVEL_GFX_ENTRIES }, (_, n) => n)).get(num) ?? [];
+  const out = levels.map((u) => `level ${hex(u.level, 3)} (${u.slots.join(', ')})`);
+  for (let map = 0; map < SUBMAPS; map++) {
+    const slots = submapSlots(rom, map).filter((x) => x.file === num).map((x) => x.name);
+    if (slots.length) out.push(`submap ${map} (${slots.join(', ')})`);
+  }
+  for (const p of listPackages(rom)) if (p.gfx.includes(num)) out.push(`the package “${p.name}”`);
+  return out;
+}
+
+// The graphics files the ROM's picture has in its slots that another picture would leave behind – one that keeps the
+// files `keep` –, each once: `free`, those nothing else is known to use (pictureFileUsers; the game's own files are
+// never among them), and `used`, the others with their users.
+export interface PictureFilesLeft { free: number[]; used: { file: number; users: string[] }[] }
+export function pictureFilesLeft(rom: Rom, keep: number[] = []): PictureFilesLeft {
+  const left: PictureFilesLeft = { free: [], used: [] };
+  for (const file of pictureFiles(rom)) {
+    if (keep.includes(file)) continue;
+    const users = pictureFileUsers(rom, file);
+    if (file < VANILLA_GFX) users.unshift('the game');
+    if (users.length) left.used.push({ file, users }); else left.free.push(file);
+  }
+  return left;
+}
+// The files removed from the ROM (with the names the user gave them), their places and numbers free.
+export function removePictureFiles(rom: Rom, files: number[]): void {
+  const named = files.filter((n) => gfxUserName(rom, n) !== null);
+  if (named.length) setGfxNames(rom, new Map(named.map((n) => [n, null])));
+  for (const n of files) removeGfx(rom, n);
+}
+
+// The picture made the game's logo again (presentspicture.ts resetPicture), for one ROM edit; with `remove`, the
+// graphics files the picture had that nothing else is known to use are removed in it (`removed`; pictureFilesLeft –
+// the logo's own file is kept where it still has the logo's tiles).
+export function resetToLogo(rom: Rom, o: { timing?: boolean; remove?: boolean } = {}): { pic: PresentsPicture; file: number; made: boolean; removed: number[] } {
+  const had = logoFile(rom), removed = o.remove ? pictureFilesLeft(rom, had === null ? [] : [had]).free : [];
+  removePictureFiles(rom, removed);
+  return { ...resetPicture(rom, o), removed };
+}
+
 // ---- a picture from an image ----
-// The graphics files of the ROM's picture that an import may write over (`over`): its slots' files, each once, in the
-// slots' order. (Whether anything else shows them – a level, the overworld – is not known here: the page asks.)
+// The graphics files of the ROM's picture: its slots' files, each once, in the slots' order.
 export function pictureFiles(rom: Rom): number[] {
   return [...new Set(presentsPicture(rom).slots.filter((n) => n !== GFX_NONE && fitsPictureSlot(rom, n)))];
 }
 
-// The file numbers the `count` graphics files of an image take: with `over`, the picture's present files first
-// (pictureFiles: they are written over); then free ExGFX numbers. Throws where there are not enough of them.
-export function importFileNumbers(rom: Rom, count: number, over: boolean): number[] {
-  const nums = over ? pictureFiles(rom).slice(0, count) : [], taken = new Set(nums);
+// The file numbers the `count` graphics files of an image take: free ExGFX numbers, in the order new files get them –
+// those of `freed` among them (the files of the picture before that are removed for it: their numbers are free then).
+// Throws where there are not enough of them.
+export function importFileNumbers(rom: Rom, count: number, freed: number[] = []): number[] {
+  const nums: number[] = [], taken = new Set<number>(), gone = new Set(freed);
   while (nums.length < count) {
-    const n = freeGfx(rom, taken);
+    const n = freeGfx(rom, taken, 'exgfx', gone);
     if (n < 0) throw new Error('No ExGFX number is free for the picture\'s graphics files');
     nums.push(n);
     taken.add(n);
@@ -158,11 +209,14 @@ export function importFileNumbers(rom: Rom, count: number, over: boolean): numbe
 
 // A reduced image (picturereduce.ts) written as the picture, for one ROM edit: its tiles as graphics files
 // (importFileNumbers) in the first slots – the others without a file –, its palette and its tilemap. The picture there
-// is replaced and keeps its timing; its graphics files are not removed. Throws what writePicture throws.
-export function importPicture(rom: Rom, r: Reduced, opts: { over: boolean }): { pic: PresentsPicture; files: number[] } {
+// is replaced and keeps its timing. Its graphics files stay in the ROM – but with `remove` those nothing else is known
+// to use (pictureFilesLeft) are removed (`removed`), their numbers free for the image's files. Throws what
+// writePicture throws.
+export function importPicture(rom: Rom, r: Reduced, opts: { remove: boolean }): { pic: PresentsPicture; files: number[]; removed: number[] } {
   const bytes = reducedFiles(r);
   if (bytes.length > PICTURE_SLOTS) throw new Error(`The image needs ${bytes.length} graphics files: the picture has ${PICTURE_SLOTS} slots`);
-  const pic = presentsPicture(rom), files = importFileNumbers(rom, bytes.length, opts.over);
+  const pic = presentsPicture(rom), removed = opts.remove ? pictureFilesLeft(rom).free : [], files = importFileNumbers(rom, bytes.length, removed);
+  removePictureFiles(rom, removed);
   files.forEach((n, k) => importGfxFile(rom, n, bytes[k]));
   pic.slots = Array.from({ length: PICTURE_SLOTS }, (_, k) => files[k] ?? GFX_NONE);
   pic.palette.set(r.palette);
@@ -171,5 +225,5 @@ export function importPicture(rom: Rom, r: Reduced, opts: { over: boolean }): { 
     pic.tilemap[i] = pictureTile(Math.floor(t / SLOT_TILES), t % SLOT_TILES) | (e & ~WORD.tile);
   }
   writePicture(rom, pic);
-  return { pic, files };
+  return { pic, files, removed };
 }

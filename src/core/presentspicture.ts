@@ -464,9 +464,9 @@ export function writePicture(rom: Rom, pic: PresentsPicture): void {
 // ---- the game's logo ----
 // The graphics file the game's logo is in: one of the ROM that has its tiles as they were taken over (the picture's
 // own first, then the highest number – where the logo's file was made); null: none (it was drawn over or removed).
-function logoFile(rom: Rom, game: GamePicture, pic: PresentsPicture | null): number | null {
+export function logoFile(rom: Rom, game: GamePicture = gamePicture(rom), pic: PresentsPicture = presentsPicture(rom)): number | null {
   const is = (n: number) => { if (!fitsPictureSlot(rom, n)) return false; const e = gfxEntry(rom, n)!, at = snesToPc(e.addr); return game.file.every((v, i) => rom.data[at + i] === v); };
-  for (const n of pic?.slots ?? []) if (is(n)) return n;
+  for (const n of pic.slots) if (is(n)) return n;
   for (let n = GFX_FILES - 1; n >= 0; n--) if (is(n)) return n;
   return null;
 }
@@ -480,7 +480,8 @@ function freeLogoFile(rom: Rom): number {
 // The picture made the game's logo again, for one ROM edit: its tilemap and its palette as they were taken over, the
 // logo's graphics file in the first slot and no file in the others. The timing stays, unless `timing`: then no fades
 // and the game's time. The logo's file is one the ROM has with the logo's tiles, else a new ExGFX file (`made`): the
-// files the picture had – a logo drawn over, an image's – stay in the ROM, no longer in a slot.
+// files the picture had – a logo drawn over, an image's – stay in the ROM, no longer in a slot (removed with it where
+// nothing else uses them: presentsedit.ts resetToLogo).
 export function resetPicture(rom: Rom, o: { timing?: boolean } = {}): { pic: PresentsPicture; file: number; made: boolean } {
   const game = gamePicture(rom), pic = presentsPicture(rom), had = logoFile(rom, game, pic), file = had ?? freeLogoFile(rom);
   if (had === null) importGfxFile(rom, file, game.file);

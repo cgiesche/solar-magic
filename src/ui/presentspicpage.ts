@@ -19,13 +19,13 @@
 // again (presentsedit.ts pictureOnlyChange).
 
 import type { App } from './app.ts';
-import { h, toast } from './dom.ts';
+import { h, toast, modal, checkbox } from './dom.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
-import { presentsPicture, resetPicture, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
+import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
   SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture } from '../core/presentspicture.ts';
 import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
-  type PictureView, type PictureBrush } from '../core/presentsedit.ts';
+  pictureFiles, pictureFilesLeft, resetToLogo, type PictureView, type PictureBrush, type PictureFilesLeft } from '../core/presentsedit.ts';
 import { gameScreenKind } from '../core/pregame.ts';
 import { GFX_NONE, GFX_FILES, freeGfx, gfxHex } from '../core/patches.ts';
 import { hasGfx, readGfx, createGfx } from '../core/gfxfiles.ts';
@@ -201,15 +201,33 @@ export class PictureEditor {
     return h('button', { title: 'An image file (PNG and what else the browser reads; 256×224 pixels or smaller) becomes the picture: its colours reduced to 8 palettes of 15, its tiles written to new ExGFX files, shown before it is written. An image dropped on this page does the same.',
       onclick: () => { this.importImage(); } }, 'Picture from an image …');
   }
-  // the picture the game's logo again: one ROM edit
+  // The picture the game's logo again: one ROM edit. Where the picture has graphics files that nothing else uses
+  // (presentsedit.ts pictureFilesLeft), a dialog asks first whether they are removed with it – to begin with: yes.
   private reset(): void {
-    const app = this.host.app, had = this.pic?.slots.filter((n) => n !== GFX_NONE) ?? [];
-    try {
-      let file = -1, made = false;
-      app.romEdit('Nintendo Presents: reset to the game\'s logo', () => { ({ file, made } = resetPicture(app.rom)); });
-      const left = [...new Set(had)].filter((n) => n !== file);
-      toast(`Nintendo Presents shows the game's logo again, its tiles in ${gfxName(file)}${made ? ' (a new file)' : ''}.${left.length ? ` ${left.map(gfxName).join(', ')} ${left.length === 1 ? 'stays' : 'stay'} in the ROM, no longer in a slot.` : ''} Ctrl+Z undoes it.`);
-    } catch (e) { toast(message(e), 'error'); }
+    const app = this.host.app, rom = app.rom, gen = rom.gen;
+    const files = (n: number[]) => `${n.length === 1 ? 'file' : 'files'} ${n.map(gfxName).join(', ')}`;
+    const run = (remove: boolean): boolean => {
+      if (app.rom !== rom || rom.gen !== gen) { toast('The ROM changed meanwhile: the picture was not reset.', 'error'); return true; }
+      try {
+        let file = -1, made = false, removed: number[] = [];
+        const had = pictureFiles(rom);
+        app.romEdit('Nintendo Presents: reset to the game\'s logo', () => { ({ file, made, removed } = resetToLogo(rom, { remove })); });
+        const gone = removed.filter((n) => n !== file), stay = had.filter((n) => n !== file && !removed.includes(n));
+        toast(`Nintendo Presents shows the game's logo again, its tiles in ${gfxName(file)}${made ? ' (a new file)' : ''}.${gone.length ? ` Removed: ${gone.map(gfxName).join(', ')}.` : ''}${stay.length ? ` ${stay.map(gfxName).join(', ')} ${stay.length === 1 ? 'stays' : 'stay'} in the ROM, no longer in a slot.` : ''} Ctrl+Z undoes it.`);
+      } catch (e) { toast(message(e), 'error'); return false; }
+      return true;
+    };
+    let left: PictureFilesLeft;
+    try { const logo = logoFile(rom); left = pictureFilesLeft(rom, logo === null ? [] : [logo]); } catch (e) { toast(message(e), 'error'); return; }
+    if (!left.free.length) { run(false); return; }
+    let remove = true;
+    const one = left.free.length === 1;
+    modal('Nintendo Presents: reset to the game\'s logo', h('div', { class: 'presents-import' },
+      h('div', null, `The picture becomes the game's logo again – its tilemap, its palette and the logo's tiles in the first slot; the fades and the time stay. One ROM edit, undone as one.`),
+      checkbox(`Remove the picture's graphics ${files(left.free)}, which nothing else uses`,
+        `On: ${one ? 'this file is' : 'these files are'} removed from the ROM in the same edit – Ctrl+Z brings ${one ? 'it' : 'them'} back with the picture. Looked through for another use: every level's and submap's graphics slots and the packages; code of your own that loads a file by its number is not seen. Off: ${one ? 'it stays' : 'they stay'} in the ROM, no longer in a slot.`, remove, (on) => { remove = on; }),
+      ...(left.used.length ? [h('ul', { class: 'presents-import-facts hint' }, left.used.map((u) => h('li', null, `${gfxName(u.file)} stays in the ROM: ${u.users.slice(0, 4).join(', ')}${u.users.length > 4 ? ` and ${u.users.length - 4} more` : ''} ${u.users.length === 1 ? 'uses' : 'use'} it.`)))] : [])),
+      [{ label: 'Cancel' }, { label: 'Reset to the game\'s logo', primary: true, onClick: () => run(remove) }]);
   }
 
   // ---- the status bar ----
@@ -298,11 +316,11 @@ export class PictureEditor {
     });
     if (slotsLoaded(pic) === PICTURE_SLOTS) out.push(this.about(`With every slot loaded – a file, or tiles of a slot without one in the picture, which the game clears – the game needs a frame more to set the screen up: it is black a frame longer before it shows.`));
     out.push(h('div', { class: 'panel-title' }, 'From an image'),
-      this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written.'),
+      this.about('An image file replaces the picture – its tilemap, palette and slots; the fades and the time stay. Chosen here or dropped on the page; shown before it is written, with the graphics files of the present picture that are removed.'),
       h('div', { class: 'prop game-field' }, this.importButton()),
       h('div', { class: 'panel-title' }, 'The game\'s logo'),
-      this.about('The picture as the ROM began with it: the game\'s logo on its black screen – the tilemap, the palette and the logo\'s tiles in the first slot. The fades and the time stay; the graphics files the picture has now stay in the ROM.'),
-      h('div', { class: 'prop game-field' }, h('button', { title: 'The picture is the game\'s logo again: one ROM edit, undone as one. The logo\'s tiles are taken from a graphics file that still has them, else written to a new ExGFX file – a file drawn over is left as it is.', onclick: () => this.reset() }, 'Reset to the game\'s logo')));
+      this.about('The picture as the ROM began with it: the game\'s logo on its black screen – the tilemap, the palette and the logo\'s tiles in the first slot. The fades and the time stay. Graphics files the picture has now that nothing else uses can be removed with it: asked first.'),
+      h('div', { class: 'prop game-field' }, h('button', { title: 'The picture is the game\'s logo again: one ROM edit, undone as one. The logo\'s tiles are taken from a graphics file that still has them, else written to a new ExGFX file. Where the picture has graphics files that nothing else uses, a dialog asks whether they are removed too.', onclick: () => this.reset() }, 'Reset to the game\'s logo')));
     return out;
   }
 
