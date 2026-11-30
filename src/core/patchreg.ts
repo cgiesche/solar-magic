@@ -24,11 +24,14 @@ export interface PatchEntry {
   backup: number[]; // SNES addresses of the RATS blocks holding the original bytes of segs
   own: number[]; // pc of the RATS tags of the patch's free space blocks
   check: number; // hash of the patched bytes of segs, to notice later edits
-  kind?: PartKind | 'vram' | 'exanim' | 'l2scroll' | 'levelheight' | 'layer3' | 'owteleport' | 'scrollfix' | 'titlemove'; // 'vram', 'exanim', 'l2scroll', 'levelheight', 'layer3', 'owteleport', 'scrollfix', 'titlemove': the editor's own VRAM patch, ExAnimation engine, layer 2 scroll rates, level heights, layer 3 graphics, overworld teleports, sprite scroll fix and title screen movement table
+  kind?: PartKind | 'vram' | 'exanim' | 'l2scroll' | 'levelheight' | 'layer3' | 'owteleport' | 'scrollfix' | 'titlemove' | 'presentspic'; // 'vram', 'exanim', 'l2scroll', 'levelheight', 'layer3', 'owteleport', 'scrollfix', 'titlemove', 'presentspic': the editor's own VRAM patch, ExAnimation engine, layer 2 scroll rates, level heights, layer 3 graphics, overworld teleports, sprite scroll fix, title screen movement table and Nintendo Presents picture
   srcId?: string; // the sources (zip) in the editor data (rom.extra), if kept
   ram?: RamClaim[]; // free RAM the patch claims
   ramSeen?: [number, number][]; // [snes, size] written with long addressing by its code
 }
+
+// the kinds of the editor's own patches
+export const EDITOR_PATCH_KINDS: ReadonlySet<PatchEntry['kind']> = new Set<PatchEntry['kind']>(['vram', 'exanim', 'l2scroll', 'levelheight', 'layer3', 'owteleport', 'scrollfix', 'titlemove', 'presentspic']);
 
 // [snes, size, shared]: WRAM ($7E0000-$7FFFFF); shared = 1: an interface other code may write (e.g.
 // PIXI's sprite tables, set by blocks spawning sprites)

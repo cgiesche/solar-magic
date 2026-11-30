@@ -103,11 +103,13 @@ export const RAM = {
   midwayScreen: 0x13cd, // the level's midway screen: its tape sets the checkpoint unless it is 0
   entranceAction: 0x192a, // what Mario does when he enters (pipe, door, …)
   levelMusic: 0x0dda, // song of the level; the game doesn't restart it when the next level has the same
+  sfxRequest: 0x1dfc, // a sound effect the game asks the sound driver to play (one of its ports: Nintendo Presents' coin)
   musicRequest: 0x1dfb, // a song the game asks the sound driver to play (0: none; MUSIC_FADE fades the song out)
   amkSong: 0x1b000, // AddmusicK's current song ($7FB000, its !FreeRAM)
   stripeEnd: 0x1837b, stripes: 0x1837d, // the stripe buffer the game uploads to VRAM ($7F837D), its used length (16 bit)
   screenExitLo: 0x19b8, screenExitHi: 0x19d8, // per screen
   useSecondaryExit: 0x1b93,
+  irqNmiCommand: 0x0d9b, // what the game's NMI and IRQ do in a frame (1: no status bar's IRQ; bit 7: a mode 7 boss)
   backdrop: 0x0701, // 16-bit color
   palettes: 0x0701, palettesEnd: 0x0b05, // the back area color, the palette, their copies the game fades
   map16Pointers: 0x0fbe, // 16-bit per FG Map16 tile: bank $0D address of its 8x8 tiles
