@@ -3,7 +3,7 @@
 // copied and pasted, a gradient over a marked range, a .pal file imported and exported – built from the same parts
 // (coloredit.ts, core/palfile.ts; the swatches are the Palettes tab's). A colour is the picture's own: written into
 // it, one ROM edit. Colour 0 is the back area colour; colour 0 of the other palettes never shows (transparent), and
-// neither does a colour the game writes itself while the screen shows (core/presentspicture.ts gameWrites).
+// neither does a colour the game writes itself while the screen shows (core/presentspicture.ts gameColours).
 
 import { h, toast } from './dom.ts';
 import { menuButton } from './menu.ts';

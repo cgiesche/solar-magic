@@ -128,7 +128,6 @@ const D_FADE_IN = D_PALETTE + PICTURE_COLOURS * 2, D_FADE_OUT = D_FADE_IN + 1, D
 // VRAM (word addresses): BG1's graphics, the slots (those after the third past VRAM's end, at its start), the tilemap
 const CHAR_BASE = 0x6000, MAP_VRAM = 0x5c00;
 const slotVram = (k: number): number => (CHAR_BASE + pictureTile(k, 0) * 16) & 0x7fff;
-export const PICTURE_CHARS = CHAR_BASE * 2; // BG1's graphics in VRAM (bytes): a tilemap entry's tile 000
 export const PICTURE_TILES = PICTURE_FIRST_TILE + PICTURE_SLOTS * SLOT_TILES; // the tile numbers a tilemap entry has
 const MAP_BYTES = PICTURE_COLS * PICTURE_ROWS * 2; // the tilemap as stored and uploaded: the screen's rows (those below it never show)
 const RAW_4BPP = RAW_GFX_SIZES.indexOf(SLOT_BYTES) + 1; // the editor's flag of a file stored raw with a slot's size
