@@ -9,7 +9,7 @@ import { snesColorToRGBA } from '../src/core/gfx.ts';
 import { gameScreens } from '../src/core/pregame.ts';
 import { presentsPicture, writePicture, pictureTile, emptyPicture, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_COLOURS, PICTURE_FIRST_TILE,
   PICTURE_SLOTS, SLOT_BYTES, SLOT_TILES, pictureDataMask, type PresentsPicture } from '../src/core/presentspicture.ts';
-import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
+import { keptGameColours, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange, pictureChange, pictureMasks,
   importPicture, importFileNumbers, pictureFiles, pictureFilesLeft, pictureFileUsers, resetToLogo } from '../src/core/presentsedit.ts';
 import { reducePicture, reducedImage, reducedFiles } from '../src/core/picturereduce.ts';
 import { GFX_NONE } from '../src/core/patches.ts';
@@ -233,6 +233,33 @@ function picture(used: number[], files: number[], seed: number): PresentsPicture
   const drawn = resetToLogo(rom, { remove: true });
   check(same(drawn.removed, [logoFile]) && drawn.made && drawn.file === logoFile && same(rom.data, new Rom(base.slice()).data) === false && presentsPicture(rom).slots[0] === logoFile,
     'the logo\'s file drawn over and reset with removing: the drawn file removed, the logo\'s tiles written anew under its number');
+}
+
+{
+  // the screen's attributes changed (the page's fields, stepped): what kind of change it is, the picture drawn by the
+  // machine of before, and which screens are run again – Nintendo Presents, not those from the title screen on
+  const rom = new Rom(base.slice()), emu = new LevelEmulator(rom);
+  const before = gameScreens(emu), pr = presents(emu), view = pictureView(emu, pr.state, presentsPicture(rom)).frame;
+  let gen = rom.gen, masks = pictureMasks(rom);
+  check(pictureChange(emu, gen, masks) === 'picture', 'nothing changed: the picture\'s bytes only');
+  changePicture(rom, (p) => { p.palette[3] ^= 0x21; p.tilemap[5] ^= PIC.flipX; });
+  check(pictureChange(emu, gen, masks) === 'picture', 'a colour and a cell: the picture\'s bytes only');
+  const changes: [string, (p: PresentsPicture) => void][] = [['the time', (p) => { p.time += 7; }], ['a fade in', (p) => { p.fadeIn = 12; }], ['a fade out', (p) => { p.fadeOut = 9; }],
+    ['a song', (p) => { p.song = 3; }], ['a sound effect', (p) => { p.sound = { port: '1DF9', num: 2 }; }]];
+  for (const [what, change] of changes) {
+    gen = rom.gen; masks = pictureMasks(rom);
+    changePicture(rom, change);
+    check(pictureChange(emu, gen, masks) === 'attributes' && !pictureOnlyChange(emu, gen, masks.data), `${what}: the screen's attributes`);
+    check(differing(pictureView(emu, pr.state, presentsPicture(rom)).frame, pictureView(emu, presents(emu).state).frame) === 0, `${what}: the machine of before draws the picture as the screen reached anew does`);
+    const now = gameScreens(emu);
+    check(now.length === before.length && now.every((s, i) => (s.id === 'presents') !== (s === before[i])), `${what}: Nintendo Presents is run again, the screens from the title screen on are the ones kept`);
+  }
+  gen = rom.gen; masks = pictureMasks(rom);
+  changePicture(rom, (p) => { p.time += 1; p.palette[4] ^= 1; });
+  check(pictureChange(emu, gen, masks) === 'attributes', 'the time and a colour: the screen\'s attributes');
+  file(rom, 0x81, 2);
+  check(pictureChange(emu, gen, masks) === null, 'a graphics file imported too: not the picture\'s alone');
+  check(differing(view, pictureView(emu, pr.state, presentsPicture(new Rom(base.slice()))).frame) === 0, 'the machine reached first still draws the ROM\'s first picture');
 }
 
 if (bad) { console.error(`${bad} failed`); process.exit(1); }

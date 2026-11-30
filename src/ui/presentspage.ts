@@ -21,6 +21,7 @@ const W = 256, H = 224;
 const FPS = 60.0988; // the game's frames per second
 const AUDIO_LEAD = 1800; // sample pairs a play keeps queued at first (~56 ms; grows after underruns)
 const BLACK_MS = 400; // how long a play's last frame – the black screen it ends on – stays before the picture is back
+const REACH_MS = 600; // the pause in the changes of the screen's attributes after which the game is run to the screen again
 type Tab = 'picture' | 'paint' | 'palette';
 const TABS: { id: Tab; label: string; title: string }[] = [
   { id: 'picture', label: 'Picture', title: 'The screen\'s time and fades, the picture\'s graphics slots, a picture from an image, the game\'s logo again' },
@@ -32,6 +33,7 @@ export interface PresentsHost {
   app: App;
   status: (text: string) => void; // the status bar
   shown: () => boolean; // the page is the one shown
+  reach: () => void; // the game run to the screen again, and the page shown with it (show)
 }
 
 export class PresentsPage {
@@ -45,6 +47,10 @@ export class PresentsPage {
   private tab: Tab = 'picture';
   private play: { run: PresentsPlay; audio: AudioOut; raf: number; last: number; acc: number; ended: number | null } | null = null; // (ended: when the play's last frame was put on the canvas)
   private starting: AudioOut | null = null; // a play waiting for the sound emulator to load: its audio output
+  // The screen's attributes changed (a time, a fade, the sound) and the page still has the machine of before: the
+  // picture is the same, what the game does on the screen may not be. The timer that runs the game to the screen
+  // again once the changes pause (0: none) – not with every step of a number, which is what made each one slow.
+  private reachTimer = 0;
   private playButton = h('button', { onclick: () => (this.play ? this.stopPlay() : this.startPlay()) });
 
   constructor(host: PresentsHost) {
@@ -94,16 +100,31 @@ export class PresentsPage {
     this.host.status(PAINT_HINT);
   }
   // The ROM changed while the page is shown: whether the page showed it itself – only the picture's own bytes changed
-  // (a stroke, a colour, a slot), which the machine it has shows with the picture put. False: the game is to be run to
-  // the screen again (show).
+  // (a stroke, a colour, a slot), which the machine it has shows with the picture put, or the screen's attributes with
+  // them, after which the game is run to the screen again when the changes pause (reachLater). False: the game is to
+  // be run to the screen again now (show).
   romChanged(): boolean {
-    if (!this.emu || !this.screen || !this.picture.romChanged()) return false;
+    const kind = this.emu && this.screen ? this.picture.romChanged() : null;
+    if (!kind) return false;
+    if (kind === 'attributes') this.reachLater();
     if (!this.play) this.draw();
     this.build();
     return true;
   }
+  // The game run to the screen again after a pause – and not under what is being done: while the screen is played (a
+  // play runs the ROM as it is from power-on), a stroke is painted, a colour picked or a value entered, it waits on.
+  private reachLater(): void {
+    clearTimeout(this.reachTimer);
+    this.reachTimer = window.setTimeout(() => {
+      this.reachTimer = 0;
+      if (!this.host.shown()) return;
+      if (this.play || this.starting || this.picture.painting || this.picture.entering || pickerOpen(this.side)) this.reachLater(); else this.host.reach();
+    }, REACH_MS);
+  }
   // the page left, or shown anew: a stroke is dropped, the play ends
   leave(): void {
+    clearTimeout(this.reachTimer);
+    this.reachTimer = 0;
     this.picture.leave();
     this.starting?.close();
     this.starting = null;

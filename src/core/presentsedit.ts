@@ -11,7 +11,7 @@ import type { SnesState } from './snes.ts';
 import type { LeftOut } from './bootsnapshot.ts';
 import { PPU } from './ppu.ts';
 import { holds, type RomReads } from './romdeps.ts';
-import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, gameSound, type GameSound, putPicture, bg1Chars, pictureDataMask, fitsPictureSlot, pictureTile,
+import { presentsPicture, writePicture, resetPicture, logoFile, gameColours, gameSound, type GameSound, putPicture, bg1Chars, pictureDataMask, pictureAttributeMask, fitsPictureSlot, pictureTile,
   PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS, SLOT_TILES, type PresentsPicture } from './presentspicture.ts';
 import { reducedFiles, WORD, type Reduced } from './picturereduce.ts';
 import { GFX_NONE, VANILLA_GFX, freeGfx } from './patches.ts';
@@ -55,6 +55,27 @@ export function pictureOnlyChange(emu: LevelEmulator, gen: number, before: Uint8
   if (!changes) return false;
   const now = pictureDataMask(rom);
   return changes.every(([start, end]) => { for (let a = start; a < end; a++) if (!before[a] && !now[a]) return false; return true; });
+}
+
+// What the ROM's changes since generation `gen` are of the picture (`before`: the masks then): 'picture' – its own
+// bytes only (pictureOnlyChange) –, 'attributes' – its own bytes and the screen's attributes (pictureAttributeMask: a
+// time, a fade, the sound), at least one of these –, or null: other bytes too, or the changes are no longer known.
+// With the attributes changed the picture the game draws is the same, and the machine that showed the screen shows
+// it; when the game shows it and what it asks the sound driver for is another: the screen is to be run again, which
+// may wait (the page: for a pause in the changes).
+export interface PictureMasks { data: Uint8Array; attributes: Uint8Array }
+export const pictureMasks = (rom: Rom): PictureMasks => ({ data: pictureDataMask(rom), attributes: pictureAttributeMask(rom) });
+export function pictureChange(emu: LevelEmulator, gen: number, before: PictureMasks): 'picture' | 'attributes' | null {
+  const rom = emu.rom, changes = rom.changesSince(gen);
+  if (!changes) return null;
+  const now = pictureMasks(rom);
+  let attributes = false;
+  for (const [start, end] of changes) for (let a = start; a < end; a++) {
+    if (before.data[a] || now.data[a]) continue;
+    if (!before.attributes[a] && !now.attributes[a]) return null;
+    attributes = true;
+  }
+  return attributes ? 'attributes' : 'picture';
 }
 
 // ---- the picture drawn ----

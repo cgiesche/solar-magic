@@ -18,16 +18,17 @@
 //
 // The picture shown is the emulated game's: the machine that shows the screen, with the ROM's picture put (while a
 // stroke is painted or a colour dragged: with that). After a change of the picture's own bytes nothing is emulated
-// again (presentsedit.ts pictureOnlyChange).
+// again; after one of the screen's attributes – a time, a fade, the sound – the picture is the same and the game is
+// run to the screen again once the changes pause (presentsedit.ts pictureChange; presentspage.ts).
 
 import type { App } from './app.ts';
-import { h, toast, modal, checkbox, select } from './dom.ts';
+import { h, toast, modal, checkbox, select, hexStep } from './dom.ts';
 import { loadMusicProject, romSongs, hasAmk, type MusicProject } from '../core/music.ts';
 import type { LevelEmulator } from '../core/levelemu.ts';
 import type { SnesState } from '../core/snes.ts';
-import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, pictureDataMask, slotPainted, slotsLoaded, sameSound, SOUND_PORTS, MAX_SOUND, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
+import { presentsPicture, logoFile, gamePicture, fitsPictureSlot, slotPainted, slotsLoaded, sameSound, SOUND_PORTS, MAX_SOUND, MAX_FADE, MAX_TIME, PIC, PICTURE_COLS, PICTURE_ROWS, PICTURE_FIRST_TILE, PICTURE_TILES, PICTURE_SLOTS,
   SLOT_TILES, SLOT_BYTES, PICTURE_PATCH_NAME, type PresentsPicture, type PresentsSound, type PresentsSong, type SoundPort, type GameSound } from '../core/presentspicture.ts';
-import { keptGameColours, keptGameSound, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureOnlyChange,
+import { keptGameColours, keptGameSound, pictureView, pictureCellAt, pictureCellBox, stampPicture, pickPicture, blankPictureTile, changePicture, pictureChange, pictureMasks, type PictureMasks,
   pictureFiles, pictureFilesLeft, resetToLogo, type PictureView, type PictureBrush, type PictureFilesLeft } from '../core/presentsedit.ts';
 import { gameScreenKind } from '../core/pregame.ts';
 import { GFX_NONE, GFX_FILES, freeGfx, gfxHex } from '../core/patches.ts';
@@ -67,7 +68,10 @@ export class PictureEditor {
   private emu: LevelEmulator | null = null;
   private state: SnesState | null = null; // the machine that shows the screen
   private gen = 0; // the ROM's generation `state` is shown for, and where the picture's bytes were then
-  private mask: Uint8Array | null = null;
+  private masks: PictureMasks | null = null;
+  private asks: GameSound | null = null; // what the game's own code asks the sound driver for, as of the machine shown
+  private colours: number[] | null = null; // the colours the game writes itself, as of the machine shown
+  entering = false; // a field of the panel has a value not yet written (typed, or the wheel still turning)
   private saved: Uint16Array | null = null; // the tilemap as written last (the ROM's, once its change is told)
   private map: Uint16Array | null = null; // the tilemap with the stroke being painted
   private live: Uint16Array | null = null; // the palette with a colour being dragged
@@ -93,7 +97,7 @@ export class PictureEditor {
     this.palette = new PicturePalette({
       colour: (i) => this.pic?.palette[i] ?? 0,
       screen: () => this.view?.cgram ?? null,
-      gameColours: () => (this.emu ? keptGameColours(this.emu) : []),
+      gameColours: () => (this.emu ? this.colours ??= keptGameColours(this.emu) : []),
       live: (changes) => { this.live = changes && this.pic ? this.pic.palette.slice() : null; if (changes && this.live) for (const [i, v] of changes) this.live[i] = v; this.redraw(); },
       write: (changes, what, key) => this.edit(what, (p) => { for (const [i, v] of changes) p.palette[i] = v & 0x7fff; }, key),
       build: () => host.build(),
@@ -108,6 +112,7 @@ export class PictureEditor {
     this.emu = emu;
     this.state = state;
     this.live = null;
+    this.asks = this.colours = null;
     this.load(true);
   }
   // the ROM's picture, shown by the machine that shows the screen
@@ -117,18 +122,22 @@ export class PictureEditor {
     this.saved = this.pic.tilemap.slice();
     if (all || !this.painting) this.map = this.saved.slice();
     this.gen = rom.gen;
-    this.mask = pictureDataMask(rom);
+    this.masks = pictureMasks(rom);
     this.view = pictureView(emu, this.state!, this.shown());
     if (!this.brushChosen) this.brush = { w: 1, h: 1, tiles: [this.blank()] };
   }
-  // The ROM changed: whether only the picture's own bytes did – then the page is shown with the ROM's picture put into
-  // the machine it has, nothing emulated again (a stroke being painted goes on). False: the screen is to be reached again.
-  romChanged(): boolean {
+  // The ROM changed: whether only the picture's own bytes did ('picture') or they and the screen's attributes
+  // ('attributes') – then the page is shown with the ROM's picture put into the machine it has, nothing emulated again
+  // (a stroke being painted goes on); with the attributes changed that machine is the one before the change, and the
+  // screen is to be reached again when there is time. Null: it is to be reached again now.
+  romChanged(): 'picture' | 'attributes' | null {
     const emu = this.emu;
-    if (!emu || !this.state || !this.mask || emu.rom !== this.host.app.rom || !pictureOnlyChange(emu, this.gen, this.mask)) return false;
+    if (!emu || !this.state || !this.masks || emu.rom !== this.host.app.rom) return null;
+    const kind = pictureChange(emu, this.gen, this.masks);
+    if (!kind) return null;
     this.live = null;
     this.load(false);
-    return true;
+    return kind;
   }
   // what is being painted or dragged is dropped: the picture is the ROM's again (the page left, another tab, the play)
   leave(): void {
@@ -249,18 +258,28 @@ export class PictureEditor {
   }
 
   // ---- the side panel ----
+  // a field whose value is written on its change: until then it is being entered (`entering`; a panel built anew has
+  // none such)
+  private entered(inp: HTMLInputElement): HTMLInputElement {
+    inp.addEventListener('input', () => { this.entering = true; });
+    for (const done of ['change', 'blur']) inp.addEventListener(done, () => { this.entering = false; });
+    return inp;
+  }
   private about(text: string): HTMLElement { return h('p', { class: 'hint game-screen-about' }, text); }
   // The section "Time": the fade in, the time and the fade out, each a number of frames with its seconds; a change is
-  // one ROM edit, after which the game is run to the screen again. With them `play`, the button that plays the
+  // one ROM edit, after which the game is run to the screen again (once the changes pause). With them `play`, the button that plays the
   // screen, and – where the timing is not the game's – the way back to it.
   private timeFields(pic: PresentsPicture, play: HTMLElement): HTMLElement[] {
     const field = (label: string, title: string, value: number, min: number, max: number, what: (v: number) => string, set: (p: PresentsPicture, v: number) => void, none = ''): HTMLElement => {
       const inp = h('input', { type: 'number', min, max, value: String(value), class: 'game-num' });
+      const said = (v: number) => (v || !none ? `≈ ${(v / FPS).toFixed(1)} s` : none), hint = h('span', { class: 'hint' }, said(value));
+      // (the seconds follow the value while it is typed or stepped; the ROM edit is the change)
+      inp.addEventListener('input', () => { const v = Math.round(Number(inp.value)); if (inp.value.trim() !== '' && v >= min && v <= max) hint.textContent = said(v); });
       inp.addEventListener('change', () => {
         const v = Math.round(Number(inp.value));
-        if (inp.value.trim() === '' || !(v >= min && v <= max)) inp.value = String(value); else if (v !== value) this.edit(what(v), (p) => set(p, v));
+        if (inp.value.trim() === '' || !(v >= min && v <= max)) { inp.value = String(value); hint.textContent = said(value); } else if (v !== value) this.edit(what(v), (p) => set(p, v));
       });
-      return h('div', { class: 'prop game-field', title }, h('label', null, label), inp, h('span', { class: 'hint' }, value || !none ? `≈ ${(value / FPS).toFixed(1)} s` : none));
+      return h('div', { class: 'prop game-field', title }, h('label', null, label), this.entered(inp), hint);
     };
     const frames = (v: number) => `${v} frame${v === 1 ? '' : 's'}`;
     const game = gamePicture(this.host.app.rom).time, own = pic.fadeIn !== 0 || pic.fadeOut !== 0 || pic.time !== game;
@@ -284,17 +303,17 @@ export class PictureEditor {
     const rom = this.host.app.rom, hx = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
     let proj: MusicProject | null = null, asks: GameSound = { song: null, sound: null };
     try { proj = loadMusicProject(rom); } catch { /* no names */ }
-    try { if (this.emu) asks = keptGameSound(this.emu); } catch { /* not said: "the game's" without what it is */ }
+    try { if (this.emu) asks = this.asks ??= keptGameSound(this.emu); } catch { /* not said: "the game's" without what it is */ }
     const songs = romSongs(rom, proj), amk = hasAmk(rom);
     const songName = (n: number) => { const x = amk ? songs.find((o) => o.num === n)?.name : undefined; return x ? ` “${x}”` : ''; };
     const sfxName = (x: { port: SoundPort; num: number }) => { const n = proj?.sfx.find((o) => o.bank === x.port && o.num === x.num)?.name; return n ? ` “${n}”` : ''; };
     const number = (value: number, title: string, set: (v: number) => void, name: string): HTMLElement => {
-      const inp = h('input', { type: 'text', value: hx(value), class: 'game-num mono', maxlength: 2, spellcheck: false });
+      const inp = h('input', { type: 'text', value: hx(value), class: 'game-num mono', ...hexStep(1, MAX_SOUND), spellcheck: false });
       inp.addEventListener('change', () => {
         const v = /^[0-9a-f]{1,2}$/i.test(inp.value.trim()) ? parseInt(inp.value.trim(), 16) : 0;
         if (v >= 1 && v <= MAX_SOUND) { if (v !== value) set(v); } else inp.value = hx(value);
       });
-      return h('div', { class: 'prop game-field', title }, h('label', null, 'Number'), inp, name ? h('span', { class: 'hint' }, name.trim()) : null);
+      return h('div', { class: 'prop game-field', title }, h('label', null, 'Number'), this.entered(inp), name ? h('span', { class: 'hint' }, name.trim()) : null);
     };
     const out: HTMLElement[] = [];
 
@@ -348,6 +367,7 @@ export class PictureEditor {
   // image, the game's logo again
   picturePanel(play: HTMLElement): HTMLElement[] {
     const pic = this.pic, app = this.host.app;
+    this.entering = false;
     if (!pic) return [];
     const kind = gameScreenKind('presents');
     const out: HTMLElement[] = [h('div', { class: 'panel-title' }, kind.name),

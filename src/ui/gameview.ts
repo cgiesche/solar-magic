@@ -87,7 +87,8 @@ export class GameView {
     this.app = app;
     this.border = new BorderView(app);
     this.border.setStatus = (t) => { this.status.textContent = t; };
-    this.presents = new PresentsPage({ app, status: (t) => { this.status.textContent = t; }, shown: () => this.root.isConnected && this.tab === 'presents' && this.presentsShown });
+    this.presents = new PresentsPage({ app, status: (t) => { this.status.textContent = t; }, shown: () => this.root.isConnected && this.tab === 'presents' && this.presentsShown,
+      reach: () => { this.showOther(); this.listScreens(); } });
     // the zoom as in every view (#489): whole SNES pixels 1×–6×, shown in percent
     this.zoomCtl = zoomControl(() => this.zoom, (z) => this.setZoom(z), 1, 6, () => [1, 2, 3, 4, 5, 6]);
     this.bar = h('div', { class: 'ctxbar' }, this.title,

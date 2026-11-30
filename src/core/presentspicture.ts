@@ -454,6 +454,15 @@ export function pictureDataMask(rom: Rom): Uint8Array {
   return mask;
 }
 
+// Where the screen's attributes are in the ROM (1: their bytes; of the ROM's size): the fades and the time, the sound
+// and the song. The picture drawn does not depend on them – when and how bright the game shows it and what it asks the
+// sound driver for does.
+export function pictureAttributeMask(rom: Rom): Uint8Array {
+  const mask = new Uint8Array(rom.data.length), at = picturePlaces(rom) ?? missingPatch(PICTURE_PATCH_NAME);
+  for (const [start, end] of at.attributes) mask.fill(1, start, end);
+  return mask;
+}
+
 // The picture as the ROM has it.
 export function presentsPicture(rom: Rom): PresentsPicture {
   const d = data(rom), pic = emptyPicture(rom.r16(d + D_TIME)), o = own(rom, d);
