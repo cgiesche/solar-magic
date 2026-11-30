@@ -167,7 +167,7 @@ check(W(0x7fb002) === 0x5a && W(0x7fb003) === 0x10 && W(0x7fb004) === 0x36, 'ext
   const img = captureSprites(pemu, { number: 0x105, header: plv.header, spriteHeader: plv.spriteHeader, bgPointer: plv.layer2Pointer >> 16 === 0xff ? plv.layer2Pointer : 0xffd900 }, [0x00, 0x210, 0x310]);
   check(img.has(0x00) && img.has(0x210) && img.has(0x310), `images of custom sprites captured (${[...img.keys()].map((k) => k.toString(16)).join(' ')})`);
   const one = img.get(0x210);
-  check(!!one && one.w === 16 && one.h === 16 && one.ox === 0 && one.oy === 0, 'custom sprite image: its 16x16 tile at the sprite');
+  check(!!one && one.w === 16 && one.h === 16 && one.ox === 0 && one.oy === 1, 'custom sprite image: its 16x16 tile at the sprite, a line lower as the game shows it (#579)');
 }
 
 // many sprites with extra bytes: each frame the loader scans the sprite data from the start for the
@@ -502,7 +502,7 @@ print "MAIN ",pc
   const e = new LevelEmulator(r); e.boot();
   const l = loadLevel(r, 0x105), bg = l.layer2Pointer >> 16 === 0xff ? l.layer2Pointer : 0xffd900;
   const img = captureSprites(e, { number: 0x105, header: l.header, spriteHeader: l.spriteHeader, bgPointer: bg }, [0x00, 0x230]).get(0x230);
-  check(res.ok && !!img && img.w === 16 && img.h === 16 && img.ox === 0 && img.oy === 0,
+  check(res.ok && !!img && img.w === 16 && img.h === 16 && img.ox === 0 && img.oy === 1,
     `sprite erasing itself at once: shown as it drew itself (${img ? `${img.w}x${img.h} at ${img.ox},${img.oy}` : 'no image'})`);
 }
 

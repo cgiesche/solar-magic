@@ -18,7 +18,7 @@ import type { Job } from './jobrunner.ts';
 import type { EventProgress } from './eventset.ts';
 import { OwRefusal } from './owrefusal.ts';
 import { RAM, set16, getS16 } from './ram.ts';
-import { readPpuOam, drawTiles, tileKey, type SpriteImage } from './spritegfx.ts';
+import { readPpuOam, drawTiles, onLayers, tileKey, type SpriteImage } from './spritegfx.ts';
 import { bowsieInstalled, bowsieMaxTile, readCustomSprites, customEntryAddrs, type CustomOwSprite } from './owcustom.ts';
 
 export const START = 0x009ef0;
@@ -103,7 +103,7 @@ function runSprites(loads: OverworldLoads, map: number, progress: EventProgress)
     if (!sp.num) return { image: null, z: 0 };
     const base = new Set(show(-1, sp.x, sp.y).tiles.map(tileKey)), on = show(k, sp.x, sp.y);
     const img = drawTiles(s, on.tiles.filter((t) => !base.has(tileKey(t))));
-    return { image: img && { ...img, ox: img.ox + on.cx, oy: img.oy + on.cy }, z: on.z };
+    return { image: img && onLayers(img, on.cx, on.cy), z: on.z };
   });
 }
 
@@ -136,7 +136,7 @@ function runCustom(loads: OverworldLoads, map: number, progress: EventProgress, 
     const x = one.s.x * 8, y = one.s.y * 8;
     const base = new Set((map ? (bare ??= run(null, x, y)) : run(null, x, y)).tiles.map(tileKey)), on = run(one, x, y);
     const img = drawTiles(s, on.tiles.filter((t) => !base.has(tileKey(t))));
-    return { image: img && { ...img, ox: img.ox + on.cx, oy: img.oy + on.cy }, z: one.s.z * 8 };
+    return { image: img && onLayers(img, on.cx, on.cy), z: one.s.z * 8 };
   });
 }
 // the custom sprites of map `map` (its list in Lunar Magic's table) as the game shows them at event progress

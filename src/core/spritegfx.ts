@@ -138,7 +138,7 @@ export function captureSprites(
       const extra = readPpuOam(s.oam).filter((t) => !baseline!.has(tileKey(t)));
       const img = extra.length ? drawTiles(emu.snes, extra) : null;
       const p = placed[0];
-      if (img) result.set(p.id, { ...img, ox: img.ox + cx - p.tx * 16, oy: img.oy + cy - p.ty * 16 });
+      if (img) result.set(p.id, onLayers(img, cx - p.tx * 16, cy - p.ty * 16));
     }
     groups.forEach((g, i) => {
       const l = live.get(i)!;
@@ -148,7 +148,7 @@ export function captureSprites(
         || g.some(t => t.x < 0 || t.x + (t.big ? 16 : 8) > 256 || t.y + (t.big ? 16 : 8) > 224))) return;
       const img = drawTiles(emu.snes, g);
       // offset relative to the spawn tile, without the way the sprite went by its speed since
-      if (img) result.set(l.n, { ...img, ox: img.ox + cx - l.x, oy: img.oy + cy - l.y });
+      if (img) result.set(l.n, onLayers(img, cx - l.x, cy - l.y));
     });
     // loaded alone and gone without an image (erased itself): the tiles it drew in its last frame alive
     const p = placed[0];
@@ -156,7 +156,7 @@ export function captureSprites(
       const k = [...rec.lastDrawn.keys()].find((i) => rec.spawner[i] < 0 && !w[SPR.status + i]);
       const f = k === undefined ? null : rec.lastDrawn.get(k)!;
       const img = f ? drawTiles(emu.snes, readOamBuffer(f.oam).filter((t) => f.owner[t.i] === k)) : null;
-      if (img) result.set(p.id, { ...img, ox: img.ox + f!.cx - p.tx * 16 - rec.travelX[k!], oy: img.oy + f!.cy - p.ty * 16 - rec.travelY[k!] });
+      if (img) result.set(p.id, onLayers(img, f!.cx - p.tx * 16 - rec.travelX[k!], f!.cy - p.ty * 16 - rec.travelY[k!]));
     }
     done += batch.length;
     onProgress?.(Math.min(nums.length, done));
@@ -314,13 +314,21 @@ export function record(emu: LevelEmulator, frames: number, t = new SlotTracker(e
   return t;
 }
 
+// An image of OAM tiles (drawTiles: placed on the screen) placed on the layers, the camera – layer 1's scroll, less
+// what the image's place is counted from – at (cx, cy): the screen's row y shows the layers' line cy + y + 1 (the
+// console's first scanline is not shown: ppu.ts, #570), so an OBJ at Y is on the line cy + Y + 1. The game makes up
+// for the line with Mario's OAM Y, not with the sprites' seen (a Koopa, a P-switch, a springboard, a message box:
+// OAM Y = position - camera): those show a line below their position, their lowest line in the ground's first. The
+// image is where the game shows it (#579, tools/testspritelines.ts).
+export const onLayers = (img: SpriteImage, cx: number, cy: number): SpriteImage => ({ ...img, ox: img.ox + cx, oy: img.oy + cy + 1 });
+
 // the slot a slot descends from through spawns (itself if no sprite spawned it)
 export function rootSlot(spawner: Int8Array, slot: number): number {
   for (let k = 0; k < SPRITE_SLOTS && spawner[slot] >= 0 && spawner[slot] !== slot; k++) slot = spawner[slot];
   return slot;
 }
 
-// image of OAM tiles; ox/oy: its top-left on the screen
+// image of OAM tiles; ox/oy: its top-left on the screen (an OBJ at Y begins in the screen's row Y)
 export function drawTiles(s: Snes, g: OamTile[]): SpriteImage | null {
   const obsel = s.ppuRegs[0x01];
   const base = (obsel & 7) << 14;
@@ -387,7 +395,7 @@ export function captureSpriteAt(emu: LevelEmulator, lv: SpriteLevel, num: number
   if (!img) return null;
   // offset relative to where the sprite was put, gone on by its speed; the camera may have scrolled
   const ncx = cameraX(w), ncy = cameraY(w);
-  return { ...img, ox: img.ox + ncx - px - rec.travelX[slot], oy: img.oy + ncy - py - rec.travelY[slot] };
+  return onLayers(img, ncx - px - rec.travelX[slot], ncy - py - rec.travelY[slot]);
 }
 
 // The test level load a sprite is captured in: as many sprites as the test level has slots for (six), grouped by

@@ -111,13 +111,14 @@ const slots = (w: Uint8Array) => Array.from({ length: 24 }, (_, k) => ({ num: ge
   check(threw, 'with BOWSIE, sprite 7F refused (its tables end at 7E)');
 }
 
-// drawn by emulation: the main map's Piranha Plant where it is, Yoshi's Island's at its height; the palette's looks
+// drawn by emulation: the main map's Piranha Plant where it is (a line below its position, as the game shows an OBJ:
+// #579), Yoshi's Island's at its height; the palette's looks
 {
   const loads = new OverworldLoads(new OverworldEmulator(new Rom(rom.data.slice())), 2);
   const main = customSpriteImages(loads, 0, 0), yi = customSpriteImages(loads, 1, 0);
   const i = main[0]?.image, j = yi[0]?.image;
-  check(main.length === 1 && !!i && i.ox === 0xa0 && i.oy === 0x60 && i.w >= 16, `main map: drawn at ${i && `${hx(i.ox)},${hx(i.oy)} ${i.w}x${i.h}`}`);
-  check(yi.length === 1 && !!j && j.ox === 0x50 && j.oy === 0x70 - 0x10 && yi[0].z === 0x10, `Yoshi's Island: drawn at ${j && `${hx(j.ox)},${hx(j.oy)}`}, height ${yi[0]?.z}`);
+  check(main.length === 1 && !!i && i.ox === 0xa0 && i.oy === 0x61 && i.w >= 16, `main map: drawn at ${i && `${hx(i.ox)},${hx(i.oy)} ${i.w}x${i.h}`}`);
+  check(yi.length === 1 && !!j && j.ox === 0x50 && j.oy === 0x71 - 0x10 && yi[0].z === 0x10, `Yoshi's Island: drawn at ${j && `${hx(j.ox)},${hx(j.oy)}`}, height ${yi[0]?.z}`);
   const looks = customSpriteLooks(loads, [4, 0x0c, 0x30]);
   check(!!looks[0] && looks[0].w === 16 && !!i && looks[0].ox === i.ox - 0xa0 && looks[0].oy === i.oy - 0x60 && !looks[2], `the palette (offsets from the sprite's position as on the map): 04 ${looks[0] && `${looks[0].w}x${looks[0].h} at ${looks[0].ox},${looks[0].oy}`}, 0C ${looks[1] ? 'drawn' : 'none'}, 30 (no sprite) none`);
 }
@@ -178,7 +179,7 @@ const slots = (w: Uint8Array) => Array.from({ length: 24 }, (_, k) => ({ num: ge
   {
     const loads = new OverworldLoads(new OverworldEmulator(new Rom(r2.data.slice())), 2);
     const i = customSpriteImages(loads, 0, 0)[0]?.image, j = customSpriteImages(loads, 1, 0)[0]?.image;
-    check(!!i && i.ox === 0xa0 && i.oy === 0x60 && !!j && j.ox === 0x50 && j.oy === 0x60, `with MaxTile: drawn by emulation at ${i && `${hx(i.ox)},${hx(i.oy)}`} and ${j && `${hx(j.ox)},${hx(j.oy)}`}`);
+    check(!!i && i.ox === 0xa0 && i.oy === 0x61 && !!j && j.ox === 0x50 && j.oy === 0x61, `with MaxTile: drawn by emulation at ${i && `${hx(i.ox)},${hx(i.oy)}`} and ${j && `${hx(j.ox)},${hx(j.oy)}`}`);
   }
   check(syncBowsieMaxTile(r2).length === 0 && bowsieMaxTile(r2), 'nothing to re-insert while the fade is unchanged');
   setOwOption(r2, 'pathFade', true);
