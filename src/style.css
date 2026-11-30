@@ -392,7 +392,8 @@ input.invalid, input.invalid:focus { outline: 1px solid var(--danger); border-co
 label.game-screen-about { display: flex; align-items: center; gap: 4px; }
 .game-field { padding: 2px 8px; }
 .game-num { width: 5em; }
-/* Nintendo Presents' page (presentspage.ts): its side panel's tabs stay while the panel scrolls; the picture's palette: 16 swatches in a row, as wide as the panel */
+/* Nintendo Presents' page (presentspage.ts): its side panel's tabs stay while the panel scrolls – at the panel's very top: a sticky box stays inside the scroller's padding, in which what is scrolled away would show above it, so the panel has none at the top (the tabs have their own); the picture's palette: 16 swatches in a row, as wide as the panel */
+.presents-side { padding-top: 0; }
 .presents-tabs { position: sticky; top: 0; z-index: 4; background: var(--surface); }
 .presents-pal { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; padding: 4px 8px; }
 .presents-pal .pt-sw { width: auto; height: auto; aspect-ratio: 1; }

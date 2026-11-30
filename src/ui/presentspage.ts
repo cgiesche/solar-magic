@@ -117,6 +117,7 @@ export class PresentsPage {
     this.tab = tab;
     this.draw();
     this.build();
+    this.side.scrollTop = 0; // (another tab's content: from its top)
   }
 
   // the screen's picture: the emulated game's (while the picture is painted: with that)
