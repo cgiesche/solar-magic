@@ -206,6 +206,7 @@ const TESTS: readonly string[] = [
   'tools/testsavescheme.ts',
   'tools/testtitlemovement.ts',
   'tools/testprefs.ts',
+  'tools/teststats.ts',
   'tools/testtokens.ts',
   'tools/testants.ts',
   'tools/testpalhover.ts',

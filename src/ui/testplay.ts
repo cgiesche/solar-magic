@@ -3,6 +3,7 @@
 // files or the save file of an event progress, core/savefile.ts). The sound unit is emulated too (apu.ts): the game uploads and
 // plays its music and sound effects itself.
 
+import { countEvent } from './stats.ts';
 import type { App } from './app.ts';
 import { h, modal, toast } from './dom.ts';
 import { LevelEmulator } from '../core/levelemu.ts';
@@ -124,6 +125,7 @@ export function openPowerOnPlay(app: App, file: { progress: EventProgress; save:
 
 // (ready: what the start waits for besides the sound emulator)
 function begin(app: App, o: Origin, fromSave: boolean, ready?: Promise<void>): void {
+  countEvent({ name: 'Test play', from: o.kind === 'powerOn' ? 'power-on' : o.kind });
   // saved first: the game loads the level from the ROM again when Mario dies and enters it again
   if (app.dirty) app.saveLevel(true);
   // the game plays its own music

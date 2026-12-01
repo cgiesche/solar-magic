@@ -346,16 +346,18 @@ RowPair:
   RTS
 
 ; ---------------------------------------------------------------- window follows the camera
-; T = clamp(camera Y / 8 - 1, 0, 22); up to 8 rows per call are copied in from the shadow
+; T = (camera Y / 8 - 1) mod 64; up to 8 rows per call are copied in from the shadow. Every NMI runs this (A/X/Y 8
+; bit): the window at T already – most frames – costs no more than the compare (#549)
 Stream1:
-  LDA $5B : AND #$01 : BEQ +
+  LDA $5B : LSR : BCS .r0
+  LDA.l !Tall : BNE .r0
+  REP #$20 : LDA $1C : JSR Target
+  CMP.l !Win1 : BNE .move
+.r0
   RTS
-+ LDA.l !Tall : BEQ +
-  RTS
-+
-  REP #$30
-  LDA $1C : JSR Target
+.move
   STA.l !TT
+  REP #$30
   LDA #$3000 : STA.l !RB
   LDA #!Sh1 : STA.l !RS
   SEP #$20
@@ -380,12 +382,14 @@ Stream1:
   RTS
 
 Stream2:
-  LDA $5B : AND #$02 : BEQ +
+  LDA $5B : AND #$02 : BNE .r0
+  REP #$20 : LDA $20 : JSR Target
+  CMP.l !Win2 : BNE .move
+.r0
   RTS
-+
-  REP #$30
-  LDA $20 : JSR Target
+.move
   STA.l !TT
+  REP #$30
   LDA #$3800 : STA.l !RB
   LDA #!Sh2 : STA.l !RS
   SEP #$20
@@ -409,10 +413,10 @@ Stream2:
   SEP #$30
   RTS
 
-; A (16 bit) = camera Y → first window row: (Y / 8 - 1) mod 64
+; A (16 bit) = camera Y → A (8 bit) = first window row: (Y / 8 - 1) mod 64 (bits 3-8 of Y - 8: a negative Y's
+; sign is masked off, a logical shift is enough)
 Target:
-  CMP #$8000 : ROR : CMP #$8000 : ROR : CMP #$8000 : ROR     ; arithmetic shift right by 3
-  DEC : AND #$003F
+  LSR #3 : DEC : SEP #$20 : AND #$3F
   RTS
 
 ; level row A of the shadow !RS → map row !TM of the tilemap at !RB (A 16 bit)

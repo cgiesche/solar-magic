@@ -3,8 +3,9 @@
 // Its target is the open level or a submap of the overworld (submapgfx.ts: its own palettes, …), chosen in its bar;
 // the preview then shows the submap's map as the game loads it (emulated, App.overworldMap).
 
+import { countWorkspace } from './stats.ts';
 import type { App } from './app.ts';
-import { h, toast, attachPanZoom, zoomControl, showColorLoupe, hideColorLoupe, IMMEDIATE_NOTE } from './dom.ts';
+import { h, toast, attachPanZoom, zoomControl, showColorLoupe, hideColorLoupe } from './dom.ts';
 import { viewMenu } from './viewmenu.ts';
 import { hex } from '../core/names.ts';
 import { PaletteTab } from './gfx/palettetab.ts';
@@ -100,6 +101,7 @@ export class LevelPreview {
     });
     app.on('render', () => { if (!this.ow) this.update(); });
     app.on('anim-frame', () => { if (!this.ow) this.update(); });
+    app.on('level', () => { if (!this.ow) this.scrollToStart(); });
     app.on('reveal', () => { if (!this.ow) this.scrollTo(app.reveal.x >> 4, app.reveal.y >> 4); });
     // (a ROM edit may change what the submap's load shows: asked for again)
     app.on('rom-change', () => { if (this.ow) this.loadMap(); });
@@ -112,7 +114,7 @@ export class LevelPreview {
     this.ow = t.submap === null ? null : { submap: t.submap, progress: t.progress, special: !!t.special, r: null, switched: null, img: null, fresh: false };
     this.title.textContent = this.ow ? `${MAP_NAMES[this.ow.submap]} (overworld${this.ow.special ? ', after the special world' : ''})` : 'Level preview';
     if (this.ow) this.loadMap();
-    else this.update();
+    else { this.update(); if (was !== undefined) this.scrollToStart(); }
     if (this.ow && was !== this.ow.submap && this.root.isConnected) this.scrollToSubmap();
   }
   private loadMap(): void {
@@ -280,6 +282,7 @@ export class LevelPreview {
       this.img.width = this.over.width = im.w;
       this.img.height = this.over.height = im.h;
       this.layout();
+      if (!this.ow) this.scrollToStart();
     }
     const px = this.ow ? im.px.map((v) => v || 0xff000000) : im.px;
     const id = new ImageData(new Uint8ClampedArray(px.buffer as ArrayBuffer, px.byteOffset, im.w * im.h * 4), im.w, im.h);
@@ -325,6 +328,13 @@ export class LevelPreview {
     return n;
   }
 
+  // the level's bottom left in view: where the ground is (the top is mostly air)
+  scrollToStart(): void {
+    requestAnimationFrame(() => {
+      this.scroller.scrollLeft = 0;
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+    });
+  }
   scrollTo(tx: number, ty: number): void {
     requestAnimationFrame(() => {
       this.scroller.scrollLeft = tx * 16 * this.zoom - this.scroller.clientWidth / 2;
@@ -376,7 +386,6 @@ export class GfxWorkspace {
       h('span', { class: 'sep' }),
       this.tools,
       h('span', { class: 'spacer' }),
-      h('span', { class: 'hint', title: 'Exception: the palette choice in the header (Palettes, in the properties) belongs to the level and is written with “Save level”.' }, IMMEDIATE_NOTE),
       viewMenu(app, () => this.preview.update(), false));
     this.root = h('div', { class: 'ws' }, this.body);
     // the navigator: whose graphics – the open level's or a submap's (#486, the target select before)
@@ -440,6 +449,7 @@ export class GfxWorkspace {
   open(t: WsTab): void {
     if (this.active && this.tab !== t) { this.panel().hide?.(); this.onNav(false); }
     this.tab = t;
+    if (this.active) countWorkspace(({ pal: 'palettes', map16: 'map16', gfx: 'graphics', anim: 'animations' } as const)[t]);
     for (const b of this.bar.querySelectorAll('button')) b.classList.toggle('active', (b as HTMLElement).dataset.tab === t);
     if (this.target.submap !== null && !this.panel().submaps) {
       this.panel().hide?.();
@@ -465,13 +475,13 @@ export class GfxWorkspace {
     this.preview.update();
   }
 
-  // entering the workspace (level image position to center the preview on)
-  enter(t: WsTab, at?: { tx: number; ty: number }): void {
+  // entering the workspace (the level preview shows the level's bottom left)
+  enter(t: WsTab): void {
     this.active = true;
     this.app.flushRomChange();
     this.open(t);
     if (this.target.submap !== null) this.preview.scrollToSubmap();
-    else if (at) this.preview.scrollTo(at.tx, at.ty);
+    else this.preview.scrollToStart();
   }
 
   leave(): void {

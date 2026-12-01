@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy – Solar Magic</title>
+  <meta name="description" content="What Solar Magic keeps on your computer, what its website counts anonymously, and how to turn the counting off." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://smw.traumwald.net/privacy.html" />
+  <meta name="theme-color" content="#1e2026" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+</head>
+<body>
+  <!-- A static page: its content is all here; privacy.ts only drives the opt-out switch. What is counted is
+       src/ui/stats.ts – a change there is told here. -->
+  <div id="app">
+    <main class="landing credits-page privacy-page">
+      <nav class="landing-nav" aria-label="Privacy">
+        <a class="landing-brand" href="/"><img src="/logo-48.webp" width="24" height="24" alt="" />Solar Magic</a>
+        <span class="landing-nav-links">
+          <a href="/">Start page</a>
+          <a class="landing-ext" href="https://github.com/cgiesche/solar-magic" rel="noopener">GitHub</a>
+          <a class="landing-ext" href="https://discord.gg/jbukYe4vgX" rel="noopener">Discord</a>
+        </span>
+      </nav>
+
+      <header class="credits-head">
+        <p class="landing-kicker">Privacy</p>
+        <h1>Your data and Solar Magic</h1>
+        <p class="landing-intro">In short: your ROM and your projects never leave your computer. The website counts, anonymously and without cookies, how often the start page is visited, whether a ROM or a project is opened, which parts of the editor are used and which errors happen – never what you make. You can turn that off below.</p>
+      </header>
+
+      <section class="landing-section" aria-labelledby="work">
+        <h2 id="work">Your ROM and your projects</h2>
+        <p class="landing-intro">The editor runs entirely in your browser (or in the desktop app). The ROM you open, the project you work on and the editor's settings are kept in your browser's own storage (IndexedDB and localStorage) on your computer, so that they are still there after a reload. They are not uploaded anywhere. “Close project” removes them from the browser; the desktop app writes only the files you save.</p>
+        <p class="landing-intro">The fonts and everything else the editor needs are delivered from this website itself: no content is loaded from other servers.</p>
+      </section>
+
+      <section class="landing-section" aria-labelledby="stats">
+        <h2 id="stats">Usage statistics</h2>
+        <p class="landing-intro">To learn whether and how people use the editor, and where it fails, the website counts the following with <a href="https://umami.is" rel="noopener">Umami</a>, an open-source analytics software that runs on our own server (stats.traumwald.net). No data goes to any other company.</p>
+        <ul class="privacy-list">
+          <li>a visit of the start page,</li>
+          <li>a ROM or a project opened, one that could not be opened, or a project in the browser opened again – with where it was opened from (the start page, the menu or dropped onto the page), whether it was the clean game, a ROM made with Solar Magic or a project file, or why it could not be opened,</li>
+          <li>roughly how often the editor has been opened in this browser before (1, 2–5, 6–20 or more than 20 times) – the number itself is kept only in your browser, and “Close project” resets it,</li>
+          <li>how long the editor took to be ready (in steps such as “1–3 s”) and roughly how many processor cores your computer has,</li>
+          <li>which parts of the editor are opened (the level editor, the overworld, the game, packages, palettes, Map16, graphics, animations) – each once per visit,</li>
+          <li>a project saved, a ROM or a BPS patch exported, a test play started (from a level, the overworld or power-on), a package installed (with the kinds of parts it brought, such as patch or sprite) and a Lunar Magic level file imported,</li>
+          <li>an error the editor did not expect: its message without anything in quotation marks, paths or web addresses, where in the editor's code it happened, and the editor's version – at most five per visit.</li>
+        </ul>
+        <p class="landing-intro">With each of these Umami receives what every browser sends to a website: the page's address (without anything after “?” or “#”), the website you came from, your browser, operating system, device type, screen size and language. Umami derives the country from your IP address and does not store the address. It sets no cookie; it tells visits apart by a one-way hash that cannot be traced back to you and is renewed regularly. File names, level numbers and the contents of your ROM or project are never sent. Clicks, keystrokes and what you draw or change in the editor are not recorded. The numbers are not shared, sold or used for advertising.</p>
+        <p class="landing-intro">Nothing is counted in the desktop app. The legal basis is our legitimate interest in improving the editor (Art. 6 (1) (f) GDPR).</p>
+        <p class="privacy-optout">
+          <label><input type="checkbox" id="stats-opt-out" disabled /> Don't count my visits in this browser</label>
+          <span class="hint" id="stats-opt-out-note">The switch needs JavaScript.</span>
+        </p>
+      </section>
+
+      <section class="landing-section" aria-labelledby="server">
+        <h2 id="server">The web server</h2>
+        <p class="landing-intro">The server that delivers this website keeps short-lived technical logs of the requests it answers (IP address, time, requested file, browser), as every web server does, to keep it running and secure. They are not used for statistics and are deleted after a short time.</p>
+      </section>
+
+      <section class="landing-section" aria-labelledby="links">
+        <h2 id="links">Links to other websites</h2>
+        <p class="landing-intro">Links to GitHub, Discord, SMW Central and other websites lead to services that are not ours. Once you follow such a link, their own privacy policies apply.</p>
+      </section>
+
+      <section class="landing-section" aria-labelledby="rights">
+        <h2 id="rights">Your rights and contact</h2>
+        <p class="landing-intro">Under the GDPR you have the right to access, correct and delete your personal data, to restrict or object to its processing and to complain to a data protection authority. As the statistics store nothing that identifies you, there is usually nothing about you to look up.</p>
+        <p class="landing-intro">Responsible for this website: Christoph Giesche, Bruchsaler Str. 69a, 76646 Bruchsal, Germany. Questions about privacy: on <a href="https://discord.gg/jbukYe4vgX" rel="noopener">Discord</a> or by post to the address above.</p>
+      </section>
+
+      <footer class="landing-footer">
+        <p class="landing-footer-links"><a href="/">Start page</a><a href="/credits.html">Credits</a></p>
+        <p>Solar Magic is an unofficial fan project and is not affiliated with or endorsed by Nintendo. Super Mario World and Nintendo are trademarks of Nintendo.</p>
+      </footer>
+    </main>
+  </div>
+  <script type="module" src="/src/privacy.ts"></script>
+</body>
+</html>
