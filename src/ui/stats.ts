@@ -1,10 +1,10 @@
 // Anonymous usage statistics (#592): the self-hosted Umami (stats.traumwald.net) counts the start page's visits and
 // whether a visitor goes on to open a ROM or a project. Nothing else is sent: no URL but the path, no file names or
 // contents, nothing counted automatically (Umami's auto-track is off). Umami sets no cookie; its visitor hash is
-// renewed regularly. Only on the web hosts below (not the desktop app, not a local dev server), not with Global Privacy
-// Control (Do Not Track is ignored: nearly every browser sends it, and what is counted is anonymous anyway), not after
-// the opt-out on the privacy page (privacy.html). Umami's tracker is loaded only when something is counted, and a
-// failure (blocked, server down) is ignored.
+// renewed regularly. Only on the web hosts below (not the desktop app, not a local dev server), not after the opt-out
+// on the privacy page (privacy.html). Do Not Track and Global Privacy Control are not asked: nearly every browser sends
+// the one, the other is about selling or sharing data – what is counted is anonymous and goes to no one. Umami's
+// tracker is loaded only when something is counted, and a failure (blocked, server down) is ignored.
 
 const HOST = 'https://stats.traumwald.net';
 // the Umami website per host the editor is served from (none: nothing counted there); the dev build counts into the
@@ -27,10 +27,7 @@ export function setStatsOptOut(out: boolean): void {
 // whether this visit may be counted at all (the website: counting on this host)
 function website(): string | null {
   const id = SITES[location.hostname];
-  if (!id || statsOptedOut()) return null;
-  const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
-  if (nav.globalPrivacyControl) return null;
-  return id;
+  return !id || statsOptedOut() ? null : id;
 }
 
 type Payload = Record<string, unknown>;
