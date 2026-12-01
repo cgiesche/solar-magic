@@ -128,7 +128,9 @@ export class AnimTab implements WsPanel {
   readonly bar = h('div', { class: 'ws-bar' }); // (in the workspace's context bar, #486)
   private slotsBox = h('div', { class: 'at-slots' });
   private detail = h('div', { class: 'at-detail' });
-  readonly side = h('div', { class: 'at-side' }); // (under the preview, #486)
+  // the graphics to pick from (or the triggers, the colors): a column left of the preview, as the Map16 tiles' 8x8
+  // graphics (not under the preview: no `side` for the workspace's properties)
+  private pick = h('div', { class: 'at-side' });
   private previews: { c: HTMLCanvasElement; slot: number }[] = [];
   // what the ROM holds, read once per build (drawing reads it many times)
   private view: ExList = emptyList();
@@ -138,7 +140,7 @@ export class AnimTab implements WsPanel {
   constructor(app: App, ws: GfxWorkspace) {
     this.app = app;
     this.ws = ws;
-    this.root = h('div', { class: 'at' }, this.bar, h('div', { class: 'at-main' }, this.slotsBox, this.detail, this.side));
+    this.root = h('div', { class: 'at' }, this.bar, h('div', { class: 'at-main' }, this.slotsBox, this.detail, this.pick));
     const rebuild = () => { if (this.visible) this.build(); };
     // (built again when a ROM change changed what it was built from)
     this.watch = app.watchRom(rebuild);
@@ -953,7 +955,7 @@ export class AnimTab implements WsPanel {
 
   // right: the source sheet (frame pick) or the target pick
   private buildSide(): void {
-    const box = this.side;
+    const box = this.pick;
     clear(box);
     const s = this.slot();
     if (this.ow && (this.triggers || !s)) {
