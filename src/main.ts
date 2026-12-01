@@ -501,9 +501,7 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
       gfxLeft.replaceChildren(ws.nav, levels.root);
       showLayout(ws.bar, gfxLeft, ws.root, ws.side);
       layout.classList.add('gfx-mode');
-      // the level view is only up to date when coming from it
-      const hv = from === 'level' ? view.hover : null;
-      ws.enter(gfx?.tab ?? ws.tab, hv ? { tx: hv.tx, ty: hv.ty } : view.centerTile());
+      ws.enter(gfx?.tab ?? ws.tab);
       if (gfx?.tab === 'map16' && gfx.tile !== undefined) ws.showMap16(gfx.tile, gfx.target, gfx.at);
     } else {
       left.replaceChildren(levels.root);
