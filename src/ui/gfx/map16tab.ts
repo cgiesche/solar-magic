@@ -128,8 +128,6 @@ export class Map16Tab implements WsPanel {
   private heads: HTMLElement[] = [];
   private near = new Set<number>(); // pages in or near the view
   private dirty = new Set<number>(); // pages to draw once they come near the view
-  private topPage = 0; // page at the top of the list
-  private pageBar = h('span', { class: 'btn-group m16-pages' });
   private search = h('input', { type: 'text', class: 'mt-search', placeholder: 'Tile no. (hex) or name …', spellcheck: false, autocomplete: 'off',
     title: 'Dims the tiles that do not match; Enter selects the tile once only one is left' });
   private searchHint = h('span', { class: 'hint mt-search-hint', title: 'The search by behavior is complete once they are determined' }); // tiles still being determined
@@ -408,17 +406,11 @@ export class Map16Tab implements WsPanel {
       },
       disabled: target === 'ow' && !!this.owLocked() && t.id !== 'ow',
     }, label);
-    clear(this.pageBar);
-    // (one page: none to choose)
     const pages = Math.ceil(t.tiles / 256);
     this.pages.forEach((c, p) => { c.style.display = this.heads[p].style.display = p < pages ? '' : 'none'; });
-    for (let p = 0; p < pages && pages > 1; p++) {
-      this.pageBar.appendChild(h('button', {
-        class: p === this.topPage ? 'active' : '',
-        title: t.pageTitle(p),
-        onclick: () => this.scrollToPage(p),
-      }, hex(p, 1)));
+    for (let p = 0; p < pages; p++) {
       this.heads[p].replaceChildren(`Page ${hex(p, 1)}`);
+      this.heads[p].title = t.pageTitle(p);
     }
     this.search.placeholder = t.searchHint;
     this.bar.append(
@@ -426,7 +418,7 @@ export class Map16Tab implements WsPanel {
         layer('fg', 'Foreground', 'FG tiles (layer 1 and layer 2 objects)'),
         layer('bg', 'Background', 'BG tiles (layer 2 backgrounds)'),
         layer('ow', 'Overworld', 'The overworld\'s layer 1 tiles 00–C0 (paths, level tiles, …)')),
-      t.where === 'submap' ? this.owMapSelect() : this.pageBar,
+      t.where === 'submap' ? this.owMapSelect() : '',
       this.search,
       this.searchHint,
       h('span', { class: 'sep' }),
@@ -501,7 +493,6 @@ export class Map16Tab implements WsPanel {
       observer.observe(c);
       this.scroll.append(head, marks.root);
     }
-    this.scroll.addEventListener('scroll', () => this.pageScrolled());
   }
 
   // pages near the view are drawn now, the others once they come near it
@@ -671,24 +662,10 @@ export class Map16Tab implements WsPanel {
     const sc = this.scroll, y = this.tileY(t);
     if (y < sc.scrollTop || y > sc.scrollTop + sc.clientHeight - 40) sc.scrollTop = y - sc.clientHeight / 2;
   }
-  // the selected tile in view, the page bar marking the page shown (a target change may leave the list where it is: no
-  // scroll event marks it then)
+  // the selected tile in view
   private scrollToSel(): void {
     this.scrollPending = false;
     this.scrollToTile(this.sel);
-    this.pageScrolled();
-  }
-  private scrollToPage(p: number): void {
-    this.scroll.scrollTop = this.heads[p].offsetTop - this.scroll.offsetTop;
-    this.pageScrolled();
-  }
-  // marks the page at the top of the list in the bar (of the target's pages: the hidden ones' headings are at 0)
-  private pageScrolled(): void {
-    let page = 0;
-    const pages = Math.ceil(this.t.tiles / 256);
-    for (let p = 1; p < pages; p++) if (this.heads[p].offsetTop - this.scroll.offsetTop <= this.scroll.scrollTop + 4) page = p;
-    this.topPage = page;
-    this.pageBar.querySelectorAll('button').forEach((b, i) => b.classList.toggle('active', i === page));
   }
 
   // ---------- builder ----------
