@@ -1,8 +1,10 @@
 // The editor's preferences kept in the browser (localStorage): each one named, typed, with its default; a value
 // not of its type, a browser without storage or one refusing it gives the default (a value set then holds for the
 // session). Every key starts with PREF_PREFIX. A change is told to the preference's listeners. (clearPrefs empties the
-// whole storage – closing the project, the page loaded anew after it.)
+// whole storage but the statistics opt-out – closing the project, the page loaded anew after it.)
 // Families: values kept per key (a workspace, a ROM, a level), cleared or looked for by the keys' start.
+
+import { STATS_OPT_OUT_KEY } from './stats.ts';
 
 export const PREF_PREFIX = 'smwe:';
 
@@ -115,8 +117,14 @@ export function prefFamily<T>(name: string, make: (fullName: string) => Pref<T>)
   };
 }
 
-// everything the editor keeps in the browser gone (closing the project)
+// everything the editor keeps in the browser gone (closing the project) – but the visitor's opt-out of the usage
+// statistics, which is no part of a project
 export function clearPrefs(): void {
-  try { store()?.clear(); } catch { /* no storage */ }
+  try {
+    const s = store();
+    const out = s?.getItem(STATS_OPT_OUT_KEY);
+    s?.clear();
+    if (out) s?.setItem(STATS_OPT_OUT_KEY, out);
+  } catch { /* no storage */ }
   session.clear();
 }

@@ -179,6 +179,11 @@ input.invalid, input.invalid:focus { outline: 1px solid var(--danger); border-co
 .credits dt small { display: block; font-size: 12px; font-weight: 400; color: var(--text-muted); }
 .credits dd { margin: 0; color: var(--text-muted); }
 .credits dd.by { color: var(--text); }
+/* privacy page (static in privacy.html): the credits page's frame, a list and the statistics' opt-out */
+.privacy-list { max-width: 720px; color: var(--text-muted); font-size: 17px; margin: -20px 0 24px; padding-left: 22px; }
+.privacy-optout { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; max-width: 720px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; }
+.privacy-optout label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
+.privacy-optout .hint { margin: 0; }
 .landing-footer p { margin-bottom: 8px; }
 .landing-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 24px; font-size: 14px; }
 .landing-footer { padding: 28px 0 36px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 12px; text-align: center; }

@@ -7,4 +7,4 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 const lan = process.argv.includes('--host') || process.argv.some((a) => a.startsWith('--host='));
 
 // two pages: the editor with its start page, and the static credits page
-export default defineConfig({ plugins: lan ? [basicSsl()] : [], build: { rollupOptions: { input: ['index.html', 'credits.html'] } } });
+export default defineConfig({ plugins: lan ? [basicSsl()] : [], build: { rollupOptions: { input: ['index.html', 'credits.html', 'privacy.html'] } } });

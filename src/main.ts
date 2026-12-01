@@ -41,6 +41,7 @@ import { THEMES, themePref } from './ui/theme.ts';
 import type { IconName } from './ui/icons.ts';
 import { railButton, toolRail } from './ui/rail.ts';
 import { closeWarning } from './ui/projectstore.ts';
+import { countStartPage, countEvent, type OpenedVia } from './ui/stats.ts';
 import { shortcutSections, shortcutKeys, saveKeyAction, GO_PLACES, type WorkspaceId } from './ui/shortcuts.ts';
 
 const root = document.getElementById('app')!;
@@ -52,8 +53,8 @@ window.addEventListener('unhandledrejection', (e) => log(`Unexpected error: ${e.
 
 // the start page is static HTML in index.html (readable for search engines); kept to show it again after “Close project”
 const landing = root.querySelector<HTMLElement>('.landing')!;
-landing.querySelector('#landing-new-project')!.addEventListener('click', openRomFile);
-landing.querySelector('#landing-open-project')!.addEventListener('click', openProjectFile);
+landing.querySelector('#landing-new-project')!.addEventListener('click', () => openRomFile('start page'));
+landing.querySelector('#landing-open-project')!.addEventListener('click', () => openProjectFile('start page'));
 initLanding(landing);
 
 // the desktop app hides the start page's download of itself
@@ -66,17 +67,24 @@ function welcome(): void {
     root.appendChild(landing);
   }
   document.documentElement.classList.remove('booting');
+  countStartPage();
 }
 
-async function openRomFile(): Promise<void> { const f = await pickFile('.smc,.sfc,.bin'); if (f) openFile(f); }
-async function openProjectFile(): Promise<void> { const f = await pickFile('.smwproj'); if (f) openFile(f); }
+async function openRomFile(via: OpenedVia): Promise<void> { const f = await pickFile('.smc,.sfc,.bin'); if (f) openFile(f, via); }
+async function openProjectFile(via: OpenedVia): Promise<void> { const f = await pickFile('.smwproj'); if (f) openFile(f, via); }
 
-async function openFile(f: File): Promise<void> {
+// via: where it was opened from (for the usage statistics)
+async function openFile(f: File, via: OpenedVia): Promise<void> {
   const data = new Uint8Array(await f.arrayBuffer());
   let rom: Rom;
-  try { rom = Rom.fromFile(data); } catch (e) { toast(`Could not open “${f.name}”: ${e instanceof Error ? e.message : e}`, 'error'); return; }
+  try { rom = Rom.fromFile(data); } catch (e) {
+    toast(`Could not open “${f.name}”: ${e instanceof Error ? e.message : e}`, 'error');
+    countEvent({ name: 'Open refused', via });
+    return;
+  }
   if (current && !(await mayReplace(current, f.name))) return;
-  if (!(await startWith(rom, f.name))) return;
+  if (!(await startWith(rom, f.name))) { countEvent({ name: 'Open refused', via }); return; }
+  countEvent({ name: /\.smwproj$/i.test(f.name) ? 'Open project' : 'Open ROM', via });
   const path = filePath(f);
   setProjectPath(path && /\.smwproj$/i.test(path) ? path : null);
 }
@@ -267,11 +275,11 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
   const insertHere = () => { const hv = view.hover, c = view.centerTile(); openInsertDialog(app, hv ? hv.tx : c.tx, hv ? hv.ty : c.ty); };
   const menuDefs: Menu[] = [
     { label: 'File', items: [
-      { label: 'Open project …', title: 'A project file (.smwproj) saved with “Save project”', onClick: openProjectFile },
+      { label: 'Open project …', title: 'A project file (.smwproj) saved with “Save project”', onClick: () => openProjectFile('menu') },
       { label: 'Save project', title: 'The ROM with the editor data: sources of patches, packages, UberASM, blocks, sprites and music – to keep editing it later or elsewhere', shortcut: shortcutKeys('save-project'), onClick: () => exportProject(app) },
       ...(desktop ? [{ label: 'Save project as …', title: 'Save the project to another file and keep working on that one', onClick: () => exportProject(app, true) }] : []),
       'sep',
-      { label: 'Open ROM …', title: 'Start from a ROM (.smc/.sfc) – clean or already modified', onClick: openRomFile },
+      { label: 'Open ROM …', title: 'Start from a ROM (.smc/.sfc) – clean or already modified', onClick: () => openRomFile('menu') },
       { label: 'Export ROM', title: 'Download the playable ROM with all saved changes (without the editor data)', onClick: () => exportRom(app) },
       { label: 'Export patch …', title: 'A BPS patch (for Floating IPS / Flips) from a clean ROM you choose to the playable ROM with all saved changes', onClick: () => exportPatch(app) },
       'sep',
@@ -859,7 +867,7 @@ window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   const f = e.dataTransfer?.files?.[0];
-  if (f) openFile(f);
+  if (f) openFile(f, 'drop');
 });
 
 (async () => {
@@ -875,7 +883,7 @@ window.addEventListener('drop', (e) => {
     const saved = await kvGet<RomRecord>('rom');
     if (saved?.data) {
       if (desktop) projectPath = (await kvGet<string>('projectPath')) ?? null;
-      if (await startWith(romFromRecord(saved), saved.name, { changed: saved.changed })) return;
+      if (await startWith(romFromRecord(saved), saved.name, { changed: saved.changed })) { countEvent({ name: 'Resume project' }); return; }
     }
   } catch (e) {
     // (no storage in this browser, or what it holds can't be read: nothing opened here would be kept either)

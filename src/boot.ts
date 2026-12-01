@@ -6,6 +6,7 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './style.css';
 import { initTheme } from './ui/theme.ts';
+import { countStartPage } from './ui/stats.ts';
 
 initTheme(); // (the theme chosen, before the start page or the editor is shown; #474)
 
@@ -35,6 +36,7 @@ document.addEventListener('click', early);
 // painted (a tab in the background paints nothing, hence the timeout)
 void (window.landingShown ?? Promise.resolve(false)).then((shown) => {
   if (!shown) return start();
+  countStartPage(); // (counted before the editor's code is there: a visitor leaving soon is counted too)
   try {
     new PerformanceObserver((_, obs) => { obs.disconnect(); setTimeout(start); }).observe({ type: 'paint', buffered: true });
   } catch { /* no paint timing: the timeout */ }
