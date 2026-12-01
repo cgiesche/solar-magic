@@ -210,32 +210,40 @@ check(touching === 0, `no level writes VRAM $2000-$2FFF with the patch (${touchi
 // too, as with Lunar Magic – tiles 200-2FF are uploaded on the title screen as well (a global animation's frames;
 // in the game's layout they land in the layer 1 tilemap). Both ROMs from their title screen: the level played by
 // the title screen movement, then the file select and the player select – the same picture every frame, and no
-// write to VRAM $2000-$2FFF. (The first two frames are drawn by a PPU new to the scroll registers. The top line
-// is left out: the NMI that draws the file select's text ends on the frame's last lines in the game and, with the
-// patch's two lines of window upkeep, a line into the next frame – #549.)
+// write to VRAM $2000-$2FFF. (The first two frames are drawn by a PPU new to the scroll registers.) The NMI that
+// draws the file select's text ends on the frame's last lines in the game: the patch's own work in every NMI must be
+// small enough that it still ends in the frame – with two lines of window upkeep it ended a line into the next
+// (#549). On the title screen's ordinary frames the screen is turned on less
+// than a line and a half after the game's.
 {
   const A = ev.snes, B = ep.snes;
   A.loadState(ev.bootState()); B.loadState(ep.bootState());
   const pa = new PPU(A), pb = new PPU(B); A.ppu = pa; B.ppu = pb;
-  let low = 0, differing = 0, first = -1, topLine = 0, reg = 0, frames = 0, selects = 0;
+  let low = 0, differing = 0, first = -1, reg = 0, frames = 0, selects = 0;
   const hook = B.hook;
+  // the line (and fraction) the NMI turns the screen on at, past the frame's end counted on (262 + line: in the next
+  // run, before its own NMI)
+  const on = [A, B].map((s: any) => { const o = s.writeIO.bind(s), r = { at: 0, sum: 0, n: 0, latest: 0, restore: () => { s.writeIO = o; } }; s.writeIO = (a: number, v: number) => { if (a === 0x2100 && !(v & 0x80)) r.at = Math.max(r.at, (s.line < 100 ? s.line + 262 : s.line) + s.lineCycle / 1364); return o(a, v); }; return r; });
   B.hook = { onVramWrite: (a) => { if (a >= 0x4000 && a < 0x6000) low++; } };
   for (let f = 0; f < 560 && B.wram[RAM.gameMode] <= GM.playerSelect; f++) {
     A.joy1 = B.joy1 = f >= 400 && f % 60 < 4 ? PAD.b : 0; // B: the file select, file A, 1 player
+    for (const r of on) r.at = 0;
     A.runFrame(); B.runFrame();
     if (f === 300) reg = B.ppuRegs[7];
+    for (const r of on) { r.latest = Math.max(r.latest, r.at); if (f >= 100 && f < 300) { r.sum += r.at; r.n++; } }
     if (f < 2) continue;
     frames++;
     if (B.wram[RAM.gameMode] === GM.playerSelect) selects++;
-    const at = pa.frame.findIndex((p, i) => p !== pb.frame[i] && i >= 256);
-    if (A.wram[RAM.gameMode] !== B.wram[RAM.gameMode] || at >= 0) { differing++; if (first < 0) first = f; }
-    else if (pa.frame.subarray(0, 256).some((p, i) => p !== pb.frame[i])) topLine++;
+    if (A.wram[RAM.gameMode] !== B.wram[RAM.gameMode] || pa.frame.some((p, i) => p !== pb.frame[i])) { differing++; if (first < 0) first = f; }
   }
   A.ppu = null; B.ppu = null; B.hook = hook;
+  for (const r of on) r.restore();
+  const [lineA, lineB] = on.map((r) => r.sum / r.n);
   check(reg === 0x31, `title screen: the layer 1 tilemap at $3000 (BG1SC $${reg.toString(16)})`);
   check(low === 0, `title screen: VRAM $2000-$2FFF is not written (${low} bytes)`);
-  check(selects > 0 && differing === 0, `title screen, file select, player select: the clean game's picture every frame (${frames} frames, ${differing} differ${first < 0 ? '' : `, first frame ${first}`}; top line only: ${topLine})`);
-  check(topLine <= 1, `at most one frame's top line differs (${topLine})`);
+  check(selects > 0 && differing === 0, `title screen, file select, player select: the clean game's picture every frame (${frames} frames, ${differing} differ${first < 0 ? '' : `, first frame ${first}`})`);
+  check(on[1].latest < 262, `title screen, file select, player select: every NMI turns the screen on in its frame (latest at line ${on[1].latest.toFixed(2)}, the game's at ${on[0].latest.toFixed(2)})`);
+  check(lineB - lineA < 1.5, `title screen: the NMI turns the screen on at line ${lineB.toFixed(2)}, the game's at ${lineA.toFixed(2)}`);
 }
 
 console.log(bad ? `${bad} failures` : 'all ok');
