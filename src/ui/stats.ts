@@ -6,10 +6,11 @@
 // when something is counted, and a failure (blocked, server down) is ignored.
 
 const HOST = 'https://stats.traumwald.net';
-// the Umami website per host the editor is served from (none: nothing counted there)
+// the Umami website per host the editor is served from (none: nothing counted there); the dev build counts into the
+// release's website, told apart by its hostname
 const SITES: Record<string, string> = {
-  'smw.traumwald.net': '',
-  'smw-dev.traumwald.net': '',
+  'smw.traumwald.net': '1e1ab00a-5f0c-455e-9857-ebfacc5ff532',
+  'smw-dev.traumwald.net': '1e1ab00a-5f0c-455e-9857-ebfacc5ff532',
 };
 
 // the opt-out, kept in localStorage under the key Umami's tracker honors itself (clearPrefs keeps it)
