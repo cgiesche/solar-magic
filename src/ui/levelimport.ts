@@ -3,6 +3,7 @@
 // tiles, graphics slots and colors. It changes a level rather than installing content, so it is offered
 // in the level editor (Level → Import LM level file …) and is never a package. Undoable like level edits.
 
+import { countEvent } from './stats.ts';
 import type { App } from './app.ts';
 import { h, modal, toast, hexInput, logTool } from './dom.ts';
 import { pickFile } from './platform.ts';
@@ -85,6 +86,7 @@ export function openLevelImportDialog(app: App, fileName: string, files: Map<str
       const bg = r.bg;
       if (bg) app.editLevel(() => { app.level.bg = bg; });
       toast(`“${name}” imported into level ${lvl}: ${r.notes.join(' · ')}${r.bg ? ' – level not saved yet' : ''}`);
+      countEvent({ name: 'Level import' });
       return true;
     } },
   ]);

@@ -2,7 +2,8 @@ import { Rom } from './core/rom.ts';
 import { openLevelImport } from './ui/levelimport.ts';
 import { createBps, crc32 } from './core/bps.ts';
 import { prepareRom } from './core/editorpatches.ts';
-import { SMW_CLEAN_CRC } from './core/cleangame.ts';
+import { SMW_CLEAN_CRC, isCleanRom } from './core/cleangame.ts';
+import { madeByEditor } from './core/patches.ts';
 import { App, type EditMode } from './ui/app.ts';
 import { h, clear, toast, log, modal, choose, zoomControl, fieldTakesKey, installStepFields, keepAriaStates, setDialogUndo, gotoAt } from './ui/dom.ts';
 import { downloadBytes, pickFile, saveFile, filePath, fileName, desktop, guardClose } from './ui/platform.ts';
@@ -41,7 +42,7 @@ import { THEMES, themePref } from './ui/theme.ts';
 import type { IconName } from './ui/icons.ts';
 import { railButton, toolRail } from './ui/rail.ts';
 import { closeWarning } from './ui/projectstore.ts';
-import { countStartPage, countEvent, type OpenedVia } from './ui/stats.ts';
+import { countStartPage, countEvent, countSession, countWorkspace, coresBucket, timeBucket, watchErrors, type OpenedVia, type OpenedKind, type RefusedWhy } from './ui/stats.ts';
 import { shortcutSections, shortcutKeys, saveKeyAction, GO_PLACES, type WorkspaceId } from './ui/shortcuts.ts';
 
 const root = document.getElementById('app')!;
@@ -50,6 +51,7 @@ const root = document.getElementById('app')!;
 // “ResizeObserver loop …” is only the browser's notice that it moved some resize notifications to the next frame – nothing failed
 window.addEventListener('error', (e) => { if (!e.message.startsWith('ResizeObserver loop')) log(`Unexpected error: ${e.message}`, 'error'); });
 window.addEventListener('unhandledrejection', (e) => log(`Unexpected error: ${e.reason instanceof Error ? e.reason.message : e.reason}`, 'error'));
+watchErrors();
 
 // the start page is static HTML in index.html (readable for search engines); kept to show it again after “Close project”
 const landing = root.querySelector<HTMLElement>('.landing')!;
@@ -79,12 +81,14 @@ async function openFile(f: File, via: OpenedVia): Promise<void> {
   let rom: Rom;
   try { rom = Rom.fromFile(data); } catch (e) {
     toast(`Could not open “${f.name}”: ${e instanceof Error ? e.message : e}`, 'error');
-    countEvent({ name: 'Open refused', via });
+    countEvent({ name: 'Open refused', via, why: 'not a ROM' });
     return;
   }
   if (current && !(await mayReplace(current, f.name))) return;
-  if (!(await startWith(rom, f.name))) { countEvent({ name: 'Open refused', via }); return; }
-  countEvent({ name: /\.smwproj$/i.test(f.name) ? 'Open project' : 'Open ROM', via });
+  const r = await startWith(rom, f.name);
+  if (!r.ok) { countEvent({ name: 'Open refused', via, why: r.why }); return; }
+  const project = /\.smwproj$/i.test(f.name);
+  countEvent({ name: project ? 'Open project' : 'Open ROM', via, rom: project ? 'project' : r.rom, sessions: countSession() });
   const path = filePath(f);
   setProjectPath(path && /\.smwproj$/i.test(path) ? path : null);
 }
@@ -112,10 +116,13 @@ function setProjectPath(path: string | null): void {
   (path ? kvSet('projectPath', path) : kvDel('projectPath')).catch(() => {});
 }
 
-// false if the ROM cannot be opened
+// not ok if the ROM cannot be opened (why: for the usage statistics), else what it was
 // stored: the ROM comes from the browser's storage, with whether it had changes that are in no project file; else it
 // is stored there now, and only a project file is a project without such changes
-async function startWith(rom: Rom, name: string, stored?: { changed: boolean }): Promise<boolean> {
+type Started = { ok: true; rom: Exclude<OpenedKind, 'project'> } | { ok: false; why: RefusedWhy };
+async function startWith(rom: Rom, name: string, stored?: { changed: boolean }): Promise<Started> {
+  const t0 = performance.now();
+  const kind = isCleanRom(rom) ? 'clean game' : 'Solar Magic ROM';
   let changed = stored ? stored.changed : !/\.smwproj$/i.test(name), store = !stored;
   log(`ROM “${name}” loaded (${Math.round(rom.size / 1024)} KB${rom.smcHeader ? ', with header' : ''}${rom.extra.size ? `, editor data ${Math.round(rom.extraSize / 1024)} KB` : ''})`);
   // a clean ROM gets the editor's patches, an editor ROM's older VRAM patch is updated; anything but the clean game
@@ -126,14 +133,14 @@ async function startWith(rom: Rom, name: string, stored?: { changed: boolean }):
     else if (done) { changed = store = true; log(done.note); }
   } catch (e) {
     toast(`Could not open “${name}”: ${e instanceof Error ? e.message : e}`, 'error');
-    return false;
+    return { ok: false, why: kind === 'clean game' ? 'editor patches' : madeByEditor(rom) ? 'older Solar Magic' : 'other ROM' };
   }
   let app: App;
   try {
     app = new App(rom, name, changed);
   } catch (e) {
     toast(`Emulator start failed: ${e}`, 'error');
-    return false;
+    return { ok: false, why: 'emulator' };
   }
   // the project open so far stores nothing any more: its pending store would put it back over this one (#499)
   current?.close();
@@ -151,8 +158,9 @@ async function startWith(rom: Rom, name: string, stored?: { changed: boolean }):
   const at = st && typeof st === 'object' && 'nav' in st ? (st as { nav: NavLoc }).nav : fromHash(location.hash);
   // a level is open before the UI starts: the workspaces and the restore read app.level
   app.openLevel(at?.w === 'level' ? at.level : 0x105);
-  void ui.start(at);
-  return true;
+  // (how long opening took until the editor is shown: the patches, the emulator's start, the first place)
+  void ui.start(at).then(() => countEvent({ name: 'Editor ready', time: timeBucket(performance.now() - t0), cores: coresBucket(navigator.hardwareConcurrency) }));
+  return { ok: true, rom: kind };
 }
 
 // spinner pill for background analyses; shown after a short delay so quick jobs don't flicker,
@@ -519,6 +527,7 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
     updatePickerShown();
     updateToolbar();
     nav?.mark();
+    if (w !== 'gfx') countWorkspace(WORKSPACE_STATS[w]); // (the graphics workspace's tabs: GfxWorkspace)
     return true;
   };
 
@@ -788,12 +797,16 @@ function buildUi(app: App): { start: (at: NavLoc | null) => Promise<void> } {
     // the first place: from a reload, else the level opened at the start
     async start(at) {
       if (at) await restore(at);
+      if (workspace === 'level') countWorkspace('level');
       nav = new NavHistory(capture, restore, () => !!document.querySelector('.modal-back'));
       nav.onChange = updateNav;
       updateNav();
     },
   };
 }
+
+// the workspaces as the usage statistics name them
+const WORKSPACE_STATS = { level: 'level', ow: 'overworld', game: 'game', pkg: 'packages' } as const;
 
 function hoverTile(app: App, tx: number, ty: number): number {
   return Math.max(0, app.query.tileAt(tx, ty));
@@ -806,6 +819,7 @@ async function exportRom(app: App): Promise<void> {
   const out = app.rom.output(withHeader);
   const base = app.romName.replace(/\.(smc|sfc|bin|smwproj)$/i, '');
   if (!await downloadBytes(`${base}.${withHeader ? 'smc' : 'sfc'}`, out)) return;
+  countEvent({ name: 'Export ROM' });
   log(`ROM exported as “${base}.${withHeader ? 'smc' : 'sfc'}” (${Math.round(out.length / 1024)} KB)`);
   if (app.rom.extra.size) toast('The playable ROM holds no sources of patches, packages and projects – to keep editing elsewhere, use “Save project”.');
 }
@@ -822,7 +836,9 @@ async function exportPatch(app: App): Promise<void> {
   const target = app.rom.output(false);
   const patch = createBps(source, target);
   const base = app.romName.replace(/\.(smc|sfc|bin|smwproj)$/i, '');
-  if (await downloadBytes(`${base}.bps`, patch)) log(`Patch exported as “${base}.bps” (${Math.max(1, Math.round(patch.length / 1024))} KB, from “${f.name}”)`);
+  if (!await downloadBytes(`${base}.bps`, patch)) return;
+  countEvent({ name: 'Export patch' });
+  log(`Patch exported as “${base}.bps” (${Math.max(1, Math.round(patch.length / 1024))} KB, from “${f.name}”)`);
 }
 // forgets everything stored in the browser and starts over (reloading drops all state of the session)
 async function closeProject(app: App): Promise<void> {
@@ -850,6 +866,7 @@ async function exportProject(app: App, askWhere = false): Promise<boolean> {
     app.romName = fileName(res.path);
   }
   app.projectSaved(version);
+  countEvent({ name: 'Save project' });
   log(`Project saved as “${res.path ?? `${base}.smwproj`}” (${Math.round(out.length / 1024)} KB, of which ${Math.round(app.rom.extraSize / 1024)} KB editor data)`);
   return true;
 }
@@ -876,14 +893,14 @@ window.addEventListener('drop', (e) => {
     const res = await fetch(q);
     if (res.ok) {
       const data = new Uint8Array(await res.arrayBuffer());
-      if (await startWith(Rom.fromFile(data), q.split('/').pop() ?? 'rom.smc')) return;
+      if ((await startWith(Rom.fromFile(data), q.split('/').pop() ?? 'rom.smc')).ok) return;
     }
   }
   try {
     const saved = await kvGet<RomRecord>('rom');
     if (saved?.data) {
       if (desktop) projectPath = (await kvGet<string>('projectPath')) ?? null;
-      if (await startWith(romFromRecord(saved), saved.name, { changed: saved.changed })) { countEvent({ name: 'Resume project' }); return; }
+      if ((await startWith(romFromRecord(saved), saved.name, { changed: saved.changed })).ok) { countEvent({ name: 'Resume project', sessions: countSession() }); return; }
     }
   } catch (e) {
     // (no storage in this browser, or what it holds can't be read: nothing opened here would be kept either)

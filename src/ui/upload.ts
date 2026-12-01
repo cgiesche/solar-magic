@@ -3,6 +3,7 @@
 // the suggestion – and "Install", which applies the whole package as one undoable ROM edit. Cancel
 // leaves the ROM untouched.
 
+import { countEvent } from './stats.ts';
 import type { App } from './app.ts';
 import { h, modal, clear, toast, logTool } from './dom.ts';
 import { messageRoutineTaken } from '../core/messagedraw.ts';
@@ -93,6 +94,7 @@ function installDialog(app: App, p: ReadyPreview | ManualPreview, body: HTMLElem
     clear(log);
     logTool(`Package “${p.name}”`, r);
     if (!r.ok || !r.pkg) return;
+    countEvent({ name: 'Package installed', parts: p.status === 'ready' ? [...new Set(p.parts.map((x) => x.kind))].sort().join(' + ') : 'manual' });
     dlg.close(true);
     // the sample level: a level edit of its own (not saved yet)
     const sample = r.sample;

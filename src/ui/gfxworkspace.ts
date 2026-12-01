@@ -3,6 +3,7 @@
 // Its target is the open level or a submap of the overworld (submapgfx.ts: its own palettes, …), chosen in its bar;
 // the preview then shows the submap's map as the game loads it (emulated, App.overworldMap).
 
+import { countWorkspace } from './stats.ts';
 import type { App } from './app.ts';
 import { h, toast, attachPanZoom, zoomControl, showColorLoupe, hideColorLoupe } from './dom.ts';
 import { viewMenu } from './viewmenu.ts';
@@ -448,6 +449,7 @@ export class GfxWorkspace {
   open(t: WsTab): void {
     if (this.active && this.tab !== t) { this.panel().hide?.(); this.onNav(false); }
     this.tab = t;
+    if (this.active) countWorkspace(({ pal: 'palettes', map16: 'map16', gfx: 'graphics', anim: 'animations' } as const)[t]);
     for (const b of this.bar.querySelectorAll('button')) b.classList.toggle('active', (b as HTMLElement).dataset.tab === t);
     if (this.target.submap !== null && !this.panel().submaps) {
       this.panel().hide?.();
