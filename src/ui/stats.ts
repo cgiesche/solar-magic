@@ -1,7 +1,7 @@
 // Anonymous usage statistics (#592): the self-hosted Umami (stats.traumwald.net) counts the start page's visits and
 // whether a visitor goes on to open a ROM or a project. Nothing else is sent: no URL but the path, no file names or
-// contents, nothing counted automatically (Umami's auto-track is off). Umami sets no cookie; its visitor hash changes
-// every day. Only on the web hosts below (not the desktop app, not a local dev server), not with Do Not Track or
+// contents, nothing counted automatically (Umami's auto-track is off). Umami sets no cookie; its visitor hash is
+// renewed regularly. Only on the web hosts below (not the desktop app, not a local dev server), not with Do Not Track or
 // Global Privacy Control, not after the opt-out on the privacy page (privacy.html). Umami's tracker is loaded only
 // when something is counted, and a failure (blocked, server down) is ignored.
 
