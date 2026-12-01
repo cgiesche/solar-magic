@@ -4,7 +4,7 @@
 // the preview then shows the submap's map as the game loads it (emulated, App.overworldMap).
 
 import type { App } from './app.ts';
-import { h, toast, attachPanZoom, zoomControl, showColorLoupe, hideColorLoupe, IMMEDIATE_NOTE } from './dom.ts';
+import { h, toast, attachPanZoom, zoomControl, showColorLoupe, hideColorLoupe } from './dom.ts';
 import { viewMenu } from './viewmenu.ts';
 import { hex } from '../core/names.ts';
 import { PaletteTab } from './gfx/palettetab.ts';
@@ -385,7 +385,6 @@ export class GfxWorkspace {
       h('span', { class: 'sep' }),
       this.tools,
       h('span', { class: 'spacer' }),
-      h('span', { class: 'hint', title: 'Exception: the palette choice in the header (Palettes, in the properties) belongs to the level and is written with “Save level”.' }, IMMEDIATE_NOTE),
       viewMenu(app, () => this.preview.update(), false));
     this.root = h('div', { class: 'ws' }, this.body);
     // the navigator: whose graphics – the open level's or a submap's (#486, the target select before)
