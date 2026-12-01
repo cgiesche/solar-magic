@@ -1369,17 +1369,17 @@ export class Map16Tab implements WsPanel {
     off.getContext('2d')!.putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(off, 0, 0, W * this.gzPx, Hh * this.gzPx);
-    // the marked quarters' 8x8 tiles, the followed quarter's stronger
+    // the marked quarters' 8x8 tiles, the followed quarter's stronger (running, with the chosen ones below)
+    const usedMarks: AntsMark[] = [];
     const mark = (n: number, strong: boolean) => {
       const si = slots.findIndex((s) => n >= s.first && n < s.first + 0x80);
       if (si < 0) return;
-      const k = n - slots[si].first;
-      ctx.strokeStyle = strong ? MARK.warn : rgba(MARK.warn, 0.55); ctx.lineWidth = strong ? 2 : 1;
-      ctx.strokeRect((k & 15) * 8 * this.gzPx + 1, (si * 64 + (k >> 4) * 8) * this.gzPx + 1, 8 * this.gzPx - 2, 8 * this.gzPx - 2);
+      const k = n - slots[si].first, u = 8 * this.gzPx;
+      usedMarks.push({ x: (k & 15) * u, y: (si * 64 + (k >> 4) * 8) * this.gzPx, w: u, h: u, color: strong ? MARK.warn : rgba(MARK.warn, 0.55) });
     };
-    const words = this.selWords(), g = this.grid();
-    for (const n of new Set([...this.marked()].map((k) => { const { tile, q } = g.locate(k); return words[tile][q] & 0x3ff; }))) mark(n, false);
-    mark(fw & 0x3ff, true);
+    const words = this.selWords(), g = this.grid(), focusN = fw & 0x3ff;
+    for (const n of new Set([...this.marked()].map((k) => { const { tile, q } = g.locate(k); return words[tile][q] & 0x3ff; }))) if (n !== focusN) mark(n, false);
+    mark(focusN, true);
     // tiles the game animates: hatched corner
     const anim = this.t.animated();
     if (anim?.tiles.size) {
@@ -1399,6 +1399,7 @@ export class Map16Tab implements WsPanel {
     c.style.width = `${W * z}px`; c.style.height = `${Hh * z}px`;
     const box = (x: number, y: number, w: number, hh: number, color: string): AntsMark => ({ x: x * 8 * this.gzPx, y: y * 8 * this.gzPx, w: w * 8 * this.gzPx, h: hh * 8 * this.gzPx, color });
     this.gfxAnts.set([
+      ...usedMarks,
       ...(r ? [box(r.x, r.y, r.w, r.h, MARK.select)] : []),
       ...(from ? [box(from.x, from.y, from.w, from.h, MARK.select)] : []),
       ...(from && to ? [box(to.x, to.y, from.w, from.h, REMAP_TO)] : []),

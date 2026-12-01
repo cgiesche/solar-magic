@@ -1109,9 +1109,15 @@ export class AnimTab implements WsPanel {
     const tiles = file.length >> 5;
     const c = this.sheet(tiles, (t) => file.subarray(t * 32, t * 32 + 32), row);
     const first = cur >> 5;
-    // (the frame's source tiles, running; in tiles)
+    // (the frame's source tiles, running as the Map16 picker's selection: one outline per row they take; in tiles)
     const ants = new AntsOverlay(c, () => ({ w: 16, h: Math.ceil(tiles / 16) }));
-    ants.set(Array.from({ length: per }, (_, k) => ({ x: (first + k) & 15, y: (first + k) >> 4, w: 1, h: 1, color: MARK.warn })));
+    const runs: AntsMark[] = [];
+    for (let t = first; t < first + per;) {
+      const n = Math.min(first + per - t, 16 - (t & 15));
+      runs.push({ x: t & 15, y: t >> 4, w: n, h: 1, color: MARK.select });
+      t += n;
+    }
+    ants.set(runs);
     c.addEventListener('mousedown', (e) => {
       const rc = c.getBoundingClientRect();
       const t = Math.floor((e.clientY - rc.top) / (rc.height / Math.ceil(tiles / 16))) * 16 + Math.floor((e.clientX - rc.left) / (rc.width / 16));
@@ -1152,14 +1158,10 @@ export class AnimTab implements WsPanel {
     for (const sl of slots) {
       const c = this.sheet(128, (t) => vram.subarray((base + (sl.first + t) * 32) & 0xffff, ((base + (sl.first + t) * 32) & 0xffff) + 32), row);
       const t0 = this.targetTile(s) - sl.first;
-      // (the target's tiles, running; in tiles)
+      // (the target's tiles, running as the Map16 picker's selection: one outline, the part in this slot; in tiles)
       const ants = new AntsOverlay(c, () => ({ w: 16, h: 8 }));
-      const tiles: AntsMark[] = [];
-      for (let y = 0; y < shape.h; y++) for (let x = 0; x < shape.w; x++) {
-        const t = t0 + y * 16 + x;
-        if (t >= 0 && t < 128) tiles.push({ x: t & 15, y: t >> 4, w: 1, h: 1, color: MARK.warn });
-      }
-      ants.set(tiles);
+      const x0 = t0 & 15, y0 = Math.floor(t0 / 16), ya = Math.max(0, y0), yb = Math.min(8, y0 + shape.h);
+      ants.set(yb > ya ? [{ x: x0, y: ya, w: Math.min(shape.w, 16 - x0), h: yb - ya, color: MARK.select }] : []);
       c.addEventListener('mousedown', (e) => {
         const rc = c.getBoundingClientRect();
         const t = sl.first + Math.floor((e.clientY - rc.top) / (rc.height / 8)) * 16 + Math.floor((e.clientX - rc.left) / (rc.width / 16));
