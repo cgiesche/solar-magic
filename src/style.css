@@ -104,6 +104,10 @@ input.invalid, input.invalid:focus { outline: 1px solid var(--danger); border-co
 .landing-hero h1 { font-size: clamp(40px, 7vw, 64px); line-height: 1.05; margin: 0 0 10px; letter-spacing: -.02em; }
 .landing-tagline { font-size: clamp(19px, 2.6vw, 24px); background: linear-gradient(90deg, var(--brand-sea), var(--accent) 50%, var(--brand-sun)); -webkit-background-clip: text; background-clip: text; color: transparent; font-weight: 600; }
 .landing-lead { max-width: 640px; margin: 0 auto 28px !important; color: var(--text-muted); font-size: 17px; }
+/* the "early preview" note above the start buttons */
+.landing .landing-preview { max-width: 640px; margin: 0 auto 28px; padding: 12px 18px; text-align: left; border: 1px solid var(--warning); border-left-width: 4px; border-radius: 8px; background: var(--warning-bg); font-size: 15px; line-height: 1.5; }
+.landing-preview strong { display: block; color: var(--warning); text-transform: uppercase; letter-spacing: .1em; font-size: 12px; margin-bottom: 2px; }
+.landing .landing-preview p { margin: 0; }
 .landing-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 14px; }
 .landing-actions button.big { font-size: 17px; padding: 12px 28px; border-radius: 8px; transition: transform .15s, box-shadow .15s; }
 .landing-actions button.primary { background: linear-gradient(180deg, var(--accent), var(--accent-strong)); box-shadow: 0 6px 22px color-mix(in srgb, var(--accent-strong) 45%, transparent); }
